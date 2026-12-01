@@ -141,8 +141,28 @@ return M
 | `ui.text(x, y, text, px, gray = 0)` | 仅 `on_draw`；普通插件字号 8–128 px，UTF-8 文本最多 512 字节；左上角定位，单行，不自动换行 |
 | `ui.refresh(mode, x = 0, y = 0, w = canvas_w, h = canvas_h)` | `w/h > 0`；刷新区域映射到应用画布；省略 `w/h` 时是整画布尺寸，不是从 `x/y` 到边界的剩余尺寸 |
 | `ui.invalidate()` | 请求整画布 `full_gray` 并标记重绘 |
+| `ui.qr(text, x, y, w, h, opts = {quiet = 4, dark = 0})` | 仅 `on_draw`；在包围盒内居中绘制 `text` 的二维码，自动取最大整数模块像素；`text` 为 1–512 字节 UTF-8，`quiet` 为静区模块数，`dark` 是深色模块灰度（`255` 为反色底）；放不下或编码失败返回 `false` 且不绘制，不触发刷新 |
 
 `ui.refresh` 接受 `full_bw`、`full_gray`、`partial_bw`、`partial_gray`。普通插件适配器将 `full_gray` 映射到系统 `RUI_GC16`；这是该端口的实现，不应推断其与锁屏 GL16 相同。系统队列可能合并或升级请求，插件不能直接驱动面板。
+
+
+二维码用 `ui.qr` 画，不要在 Lua 里拼模块矩形。下面是“扫码加入热点”的典型用法：
+
+```lua
+local payload = "WIFI:T:WPA;S:" .. ssid .. ";P:" .. password .. ";;"
+
+function M.on_draw()
+    ui.clear(255)
+    ui.text(72, 132, "扫码连接热点", 40, 0)
+    local ok = ui.qr(payload, 72, 240, 540, 540, { quiet = 4 })
+    if not ok then
+        ui.text(72, 500, "二维码放不下，请手动输入热点名称与密码", 24, 96)
+    end
+    ui.refresh("full_gray")
+end
+```
+
+SSID 或密码里出现 `\`、`;`、`,`、`:`、`"` 时，`WIFI:` 负载必须按规范转义（反斜杠加原字符），否则扫码枪会解析错字段。`ui.qr` 只负责绘制，不请求刷新；绘制完成后仍需 `ui.refresh`。
 
 全画布绘制可用 `ui.clear`。要保留局刷效果，用 `ui.rect(..., 255, true)` 擦除所需矩形，再请求该矩形；同时调用 `ui.clear` 会额外产生全灰刷新请求。在事件或 tick 中仅改状态和请求刷新，在 `on_draw` 中完成绘制。
 
@@ -159,6 +179,42 @@ return M
 | `print(...)` | 无返回；输出有界日志，消息最多 255 字节；普通插件日志 tag 为 `lua_plugin` |
 
 `storage` 映射到 `/.justread/plugins/<当前名称>/data/<path>`。路径最多 96 字节，使用字母、数字、`_`、`-`、`.` 及 `/` 分隔；不能为绝对路径，不能有空段、`.` 或 `..` 段。4096 字节是单值限制，不是自动管理的插件总配额。不要把通知、个人配置等敏感内容写入日志。
+
+## 原生输入页（text_input）
+
+插件不实现输入逻辑：它只发起请求，页面由固件绘制。
+
+```lua
+local req = text_input.request{
+  title = "热点密码",
+  value = "relapse2026",
+  max_len = 63,
+  mask = false,
+  hint = "8-63 位可打印字符",
+}
+```
+
+| 调用 | 参数与结果 |
+| --- | --- |
+| `text_input.request(options)` | 成功返回 `true`；`title`、`hint` 为 1–32 字节可打印 UTF-8，`value` 不超过 `max_len`，`max_len` 为 1–64；字段未知、超长或含控制字符返回 `nil` 且不打开页面；已在 `on_draw` 或已有未完成请求时同样返回 `nil` |
+| `text_input.status()` | `{done = true, text = "..."}` 或 `{done = false}`；取消或返回键给出 `done = true, text = nil` |
+
+- 页面是全屏原生输入页：系统 App Bar 显示 `title`，下方是输入框与原生键盘，键盘底部为「取消 / 确定」；布局、字号与按键几何与系统页面一致，插件不得自行绘制键盘。
+- 取回结果是异步的：在 `on_tick` 里轮询 `text_input.status()`，不要在 `on_draw` 里调用 `request`。
+- 同一时刻只有一个请求。插件退出、卸载或页面关闭都会清空请求与结果。
+- `mask = true` 时按键与输入框显示圆点；结果仍是真实文本。
+- 锁屏 Lua 不安装 `text_input`。
+
+```lua
+function M.on_tick(now_ms)
+    if not waiting then return end
+    local st = text_input.status()
+    if not st.done then return end
+    waiting = false
+    if st.text then save_password(st.text) end
+    ui.refresh("partial_gray")
+end
+```
 
 ## Lua 环境与失败处理
 
