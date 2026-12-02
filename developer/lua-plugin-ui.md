@@ -7,7 +7,7 @@
 例如：
 
 ```text
-ui.rect(x, y, w, h, gray = 0, filled = false, stroke = 1) → boolean
+ui.rect(x, y, w, h, gray = 0, filled = false, stroke = 1, radius = 0) → boolean
 ```
 
 这是文档中的签名，不是要原样执行的 Lua。x/y/w/h 是必填参数；`gray = 0` 表示省略这个参数时默认黑色；箭头后的 boolean 表示返回 `true` 或 `false`。
@@ -72,6 +72,22 @@ ui.rect(x, y, w, h, gray = 0, filled = false, stroke = 1) → boolean
 ui.rect(24, 32, 200, 80, 0, false, 2)    -- 黑色边框
 ui.rect(24, 144, 200, 80, 160, true)     -- 灰色实心矩形
 ui.rect(24, 256, 200, 80, 255, true)     -- 白色实心，擦掉旧内容
+```
+
+## ui.button：画一个原生操作按钮
+
+```text
+ui.button(x, y, w, h, label, selected = false, px = 30) → boolean
+```
+
+画的就是系统自己的按钮：白底、`RUI_RADIUS` 圆角、`RUI_STROKE` 线宽的描边，标签黑色居中，字号默认 30 px。
+`selected` 为 `true` 时按原生的“选中”规则处理：描边转黑、线宽加倍。不要再自己用 `ui.rect` + `ui.text` 拼按钮——
+那样既没有圆角，也无法把文字真正居中（插件没有文本度量）。
+
+```lua
+-- 放在 on_draw 内；热区由插件自己在 on_event 里判断。
+local bx, by, bw, bh = 0, H - 70 - 12, W, 70
+ui.button(bx, by, bw, bh, running and "停止热点" or "启动热点", running, 30)
 ```
 
 局部擦除时不用 `ui.clear`，可以避免它附带的全灰请求。擦除矩形要覆盖旧内容的完整范围；旧值“1000”变成“9”时，不能只擦新数字的宽度，否则旧的几个 0 可能留下。
