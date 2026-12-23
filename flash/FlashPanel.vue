@@ -25,8 +25,10 @@ type DeviceModel = {
   resource_path: string
   ota_manifest: string
   web_flash_manifest?: string
+  programmer?: 'esptool-js' | 'sifli-sftool'
+  sifli_web_flasher_url?: string
   ota_channels?: Partial<Record<FirmwareChannel, ChannelManifestRefs>>
-  flash: DeviceFlashProfile
+  flash?: DeviceFlashProfile
 }
 type FirmwareChannel = 'stable' | 'canary'
 type ChannelManifestRefs = { release_manifest: string; web_flash_manifest?: string | null }
@@ -48,7 +50,9 @@ type FirmwareManifest = {
   channel: FirmwareChannel
   version: string
   flash: WebFlashManifest | null
-  resources: { systemFont: ResourceAsset }
+  resources?: { systemFont: ResourceAsset }
+  otaPackage?: FirmwareAsset
+  webFlashPackage?: FirmwareAsset
 }
 type FlashState =
   | 'start' | 'ready' | 'flashing' | 'complete' | 'error'
@@ -68,6 +72,7 @@ const CLOUD_ORIGIN = 'https://cdn.xmoa.smn.icu'
 const DOWNLOADS_PATH = '/downloads/'
 const RESOURCE_BLOCK_BYTES = 16 * 1024
 const deviceFilters = [{ usbVendorId: 0x303a, usbProductId: 0x1001 }]
+const SIFLI_WEB_FLASHER_URL = 'https://wiki.sifli.com/tools/sftool/index.html'
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
 
 const selectedDevice = ref<SerialPortHandle | null>(null)
@@ -95,11 +100,24 @@ let activeTransport: Transport | null = null
 let manifestRequest = 0
 
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) ?? null)
+const isSifliModel = computed(() => selectedModel.value?.programmer === 'sifli-sftool')
 const firmwareName = computed(() => {
   if (!selectedModel.value) return 'JustRead'
   return `${selectedModel.value.display_name} · JustRead${manifest.value?.version ? ` ${manifest.value.version}` : ''}`
 })
 const canFlash = computed(() => Boolean(manifest.value?.flash?.files.length))
+const sifliWebFlasherUrl = computed(() => {
+  if (!isSifliModel.value || !selectedModel.value) return ''
+  try {
+    const url = new URL(selectedModel.value.sifli_web_flasher_url ?? SIFLI_WEB_FLASHER_URL)
+    url.searchParams.set('chip', 'SF32LB57')
+    url.searchParams.set('flash', 'NOR')
+    if (manifest.value?.webFlashPackage) url.searchParams.set('zip', manifest.value.webFlashPackage.url)
+    return url.toString()
+  } catch {
+    return SIFLI_WEB_FLASHER_URL + '?chip=SF32LB57&flash=NOR'
+  }
+})
 const resourceCompletionText = computed(() => {
   if (resourceResult.value === 'already') return '设备已有有效系统字体，请继续在设备屏幕完成首次启动引导。'
   if (resourceResult.value === 'not-needed') return '设备当前不需要导入首次启动资源。'
@@ -125,7 +143,7 @@ function isDeviceModel(value: unknown): value is DeviceModel {
   if (!value || typeof value !== 'object') return false
   const model = value as Partial<DeviceModel>
   const flash = model.flash
-  return typeof model.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(model.id)
+  const common = typeof model.id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(model.id)
     && typeof model.display_name === 'string' && model.display_name.trim().length > 0
     && model.resource_path === `${DOWNLOADS_PATH}${model.id}/`
     && model.ota_manifest === `${model.resource_path}release.json`
@@ -143,7 +161,12 @@ function isDeviceModel(value: unknown): value is DeviceModel {
             || (validModelDownloadPath(item.web_flash_manifest, model) && item.web_flash_manifest.startsWith(flashPrefix)
               && /[0-9]+\.[0-9]+\.[0-9]+\/manifest\.json$/.test(item.web_flash_manifest)))
       })))
-    && !!flash && typeof flash.chip === 'string' && typeof flash.flash_size === 'string'
+  if (!common) return false
+  if (model.programmer === 'sifli-sftool') {
+    return model.sifli_web_flasher_url === SIFLI_WEB_FLASHER_URL && flash === undefined
+  }
+  if (model.programmer !== undefined && model.programmer !== 'esptool-js') return false
+  return !!flash && typeof flash.chip === 'string' && typeof flash.flash_size === 'string'
     && typeof flash.flash_mode === 'string' && typeof flash.flash_freq === 'string'
     && flash.erase_all === false && !!flash.partitions && typeof flash.partitions === 'object'
     && !Array.isArray(flash.partitions) && Object.keys(flash.partitions).length > 0
@@ -181,6 +204,7 @@ function imageLabel(kind: string) {
 
 function validWebFlashManifest(value: unknown, model: DeviceModel): value is WebFlashManifest {
   if (!value || typeof value !== 'object') return false
+  if (model.programmer === 'sifli-sftool' || !model.flash) return false
   const item = value as Partial<WebFlashManifest>
   const expected = model.flash.partitions
   const capacity = flashCapacityBytes(model.flash.flash_size)
@@ -246,6 +270,10 @@ async function loadManifest() {
   manifest.value = null
   if (!model) {
     manifestLoading.value = false
+    return
+  }
+  if (model.programmer === 'sifli-sftool') {
+    await loadSifliManifest(request, model, selectedChannel.value)
     return
   }
   try {
@@ -351,6 +379,63 @@ async function loadManifest() {
   }
 }
 
+async function loadSifliManifest(request: number, model: DeviceModel, channel: FirmwareChannel) {
+  try {
+    const releasePath = model.ota_channels?.[channel]?.release_manifest
+      ?? `${model.resource_path}ota/${channel}/release.json`
+    const response = await fetch(cloudDownloadUrl(releasePath), { cache: 'no-store' })
+    if (!response.ok) {
+      throw new Error(channel === 'canary'
+        ? 'Cloud 暂无可用的墨云芯 Canary 发布。'
+        : `Cloud 暂无可用的墨云芯正式版发布（HTTP ${response.status}）。`)
+    }
+    const value: unknown = await response.json()
+    if (!value || typeof value !== 'object') throw new Error('墨云芯发布清单格式无效。')
+    const release = value as {
+      model_id?: unknown
+      channel?: unknown
+      version?: unknown
+      ota_package?: unknown
+      web_flash_package?: unknown
+    }
+    if (release.model_id !== model.id || release.channel !== channel
+        || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) {
+      throw new Error('墨云芯发布清单与型号或通道不匹配。')
+    }
+
+    const expectedOtaPath = `${model.resource_path}ota/${channel}/${release.version}/ota-package.zip`
+    const expectedWebPath = `${model.resource_path}web-flash/${channel}/${release.version}/firmware.zip`
+    const otaPackage = release.ota_package === undefined ? undefined
+      : isAsset(release.ota_package, expectedOtaPath)
+        ? { label: 'OTA 更新包', url: cloudDownloadUrl(release.ota_package.path),
+            bytes: release.ota_package.bytes, sha256: release.ota_package.sha256 }
+        : null
+    const webFlashPackage = release.web_flash_package === undefined ? undefined
+      : isAsset(release.web_flash_package, expectedWebPath)
+        ? { label: 'SiFli 网页刷机 ZIP', url: cloudDownloadUrl(release.web_flash_package.path),
+            bytes: release.web_flash_package.bytes, sha256: release.web_flash_package.sha256 }
+        : null
+    if (otaPackage === null || webFlashPackage === null) throw new Error('墨云芯固件包路径或校验信息无效。')
+    if (request !== manifestRequest) return
+    manifest.value = {
+      model_id: model.id,
+      channel,
+      version: release.version,
+      flash: null,
+      otaPackage,
+      webFlashPackage,
+    }
+    manifestError.value = ''
+  } catch (error) {
+    if (request === manifestRequest) {
+      manifest.value = null
+      manifestError.value = error instanceof Error ? error.message : '墨云芯发布清单读取失败。'
+    }
+  } finally {
+    if (request === manifestRequest) manifestLoading.value = false
+  }
+}
+
 function isResourceAsset(value: unknown): value is { path: string; bytes: number; sha256: string } {
   if (!isAsset(value)) return false
   const asset = value as { path: string; bytes: number; sha256: string }
@@ -387,6 +472,10 @@ function getSerialApi() {
 async function connectDevice() {
   if (connecting.value || isBusy.value) return
   errorMessage.value = ''
+  if (isSifliModel.value) {
+    errorMessage.value = '墨云芯请使用 SiFli Web Flasher；当前 ESP32 USB 刷写器不适用于 SF32LB57。'
+    return
+  }
   const serial = getSerialApi()
   if (!window.isSecureContext || !serial) {
     errorMessage.value = '请使用 HTTPS 下的 Chrome 或 Edge。'
@@ -743,7 +832,8 @@ async function startResourceImport() {
       }
     }
 
-    const font = manifest.value.resources.systemFont
+    const font = manifest.value.resources?.systemFont
+    if (!font) throw new Error('当前设备的发布清单没有系统字体资源。')
     resourceStatus.value = '下载系统字体…'
     const fontData = await fetchVerifiedAsset(font, font.label)
     // The device requires its pinned resource digest even when development JSON omits one.
@@ -880,16 +970,48 @@ async function startResourceImport() {
             <code class="device-meta-value">{{ manifest?.version ?? (manifestLoading ? '读取中…' : '—') }}</code>
           </div>
         </div>
-        <p v-if="selectedModel && !manifestLoading && manifest && !manifest.flash" class="connection-error" role="status">
+        <p v-if="selectedModel && !isSifliModel && !manifestLoading && manifest && !manifest.flash" class="connection-error" role="status">
           此通道的 {{ manifest.version }} 版本暂无匹配的网页刷机包。请选择其他已发布的通道或稍后重试。
         </p>
-        <VPButton
-          :text="isBusy ? '等待确认…' : connecting ? '正在连接…' : selectedDevice ? '开始刷机' : '连接设备'"
-          size="big"
-          :disabled="isBusy || connecting || !canFlash"
-          @click="selectedDevice ? startFlashing() : connectDevice()"
-        />
-        <VPButton text="资源导入" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
+        <template v-if="isSifliModel">
+          <p>
+            墨云芯使用 SF32LB57（NOR Flash）。请用 Chrome 或 Edge 打开 SiFli Web Flasher，选择 CH343 串口；
+            有网页刷机 ZIP 时会一并传给烧录器，也可以先下载 ZIP 后手动导入。
+          </p>
+          <div class="sifli-actions">
+            <a class="sifli-link" :href="sifliWebFlasherUrl" target="_blank" rel="noopener noreferrer">
+              打开已配置 SF32LB57 / NOR 的 SiFli Web Flasher
+            </a>
+            <a
+              v-if="manifest?.webFlashPackage"
+              class="sifli-link"
+              :href="manifest.webFlashPackage.url"
+              :download="`${selectedModel.id}-${manifest.version}-web-flash.zip`"
+            >
+              下载网页刷机 ZIP · {{ manifest.version }}
+            </a>
+            <a
+              v-if="manifest?.otaPackage"
+              class="sifli-link"
+              :href="manifest.otaPackage.url"
+              :download="`${selectedModel.id}-${manifest.version}-ota.zip`"
+            >
+              下载 OTA 更新包 · {{ manifest.version }}
+            </a>
+          </div>
+          <p v-if="manifest && !manifest.webFlashPackage && !manifest.otaPackage" class="connection-error" role="status">
+            已读取 {{ manifest.version }} 版本清单，但该版本还没有发布网页刷机 ZIP 或 OTA 更新包。
+          </p>
+        </template>
+        <template v-else>
+          <VPButton
+            :text="isBusy ? '等待确认…' : connecting ? '正在连接…' : selectedDevice ? '开始刷机' : '连接设备'"
+            size="big"
+            :disabled="isBusy || connecting || !canFlash"
+            @click="selectedDevice ? startFlashing() : connectDevice()"
+          />
+          <VPButton text="资源导入" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
+        </template>
         <p v-if="manifestLoading">正在从 Cloud 读取型号和资源清单…</p>
         <p v-if="manifestError" class="connection-error" role="alert">{{ manifestError }}</p>
         <p v-if="errorMessage" class="connection-error" role="alert">{{ errorMessage }}</p>
@@ -978,6 +1100,25 @@ async function startResourceImport() {
 .selection-form {
   display: grid;
   gap: 0.625rem;
+}
+
+.sifli-actions {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.sifli-link {
+  display: block;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  color: var(--vp-c-brand-1);
+  text-align: center;
+  text-decoration: none;
+}
+
+.sifli-link:hover {
+  border-color: var(--vp-c-brand-1);
 }
 
 .selection-form select {

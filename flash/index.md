@@ -1,6 +1,6 @@
 ---
 title: 在线刷写 JustRead
-description: 从 Cloud 型号清单加载 ESP32-S3 小纸 Pico 分区镜像的浏览器刷机界面。
+description: 从 Cloud 型号清单刷写小纸 Pico，或打开 SF32LB57 墨云芯的 SiFli 网页烧录器并获取 OTA 包。
 outline: false
 aside: false
 footer: false
