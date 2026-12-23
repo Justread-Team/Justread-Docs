@@ -73,6 +73,41 @@ const DOWNLOADS_PATH = '/downloads/'
 const RESOURCE_BLOCK_BYTES = 16 * 1024
 const deviceFilters = [{ usbVendorId: 0x303a, usbProductId: 0x1001 }]
 const SIFLI_WEB_FLASHER_URL = 'https://wiki.sifli.com/tools/sftool/index.html'
+const SIFLI_EPD_DOWNLOAD_URL = 'https://epd.sifli.com/download/'
+const SIFLI_MODEL_ID = 'mindreset-sf32lb57-epd-gyd7n6'
+const TEMPORARY_SIFLI_MODEL: DeviceModel = {
+  id: SIFLI_MODEL_ID,
+  display_name: '墨云芯 · SF32LB57',
+  resource_path: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/`,
+  ota_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/release.json`,
+  programmer: 'sifli-sftool',
+  sifli_web_flasher_url: SIFLI_WEB_FLASHER_URL,
+  ota_channels: {
+    stable: {
+      release_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/ota/stable/release.json`,
+      web_flash_manifest: null,
+    },
+    canary: {
+      release_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/ota/canary/release.json`,
+      web_flash_manifest: null,
+    },
+  },
+}
+const TEMPORARY_SIFLI_RELEASE = {
+  version: '0.1.0',
+  otaPackage: {
+    label: '墨云芯 OTA 更新包',
+    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.0/ota-package.zip?sign=SuIZeQQ4AQPmRVZ5fGAXUQCR9lO1oNh0u1rErAPfgQM=:0',
+    bytes: 7_504_763,
+    sha256: 'f8335df888c16b640413481ae6fa437df9048e6f17621e74b15fcac670d4c8ee',
+  },
+  webFlashPackage: {
+    label: '墨云芯 SiFli 网页刷机 ZIP',
+    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.0/firmware.zip?sign=ZdR_UfmtCVkSB5Hoe-83crR1DvjlJmDOU-yBVyhcVP0=:0',
+    bytes: 8_627_124,
+    sha256: 'aa627df5fd7296a21793a1be74a1741382705a572029dc25929357448ce813ea',
+  },
+}
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
 
 const selectedDevice = ref<SerialPortHandle | null>(null)
@@ -112,7 +147,8 @@ const sifliWebFlasherUrl = computed(() => {
     const url = new URL(selectedModel.value.sifli_web_flasher_url ?? SIFLI_WEB_FLASHER_URL)
     url.searchParams.set('chip', 'SF32LB57')
     url.searchParams.set('flash', 'NOR')
-    if (manifest.value?.webFlashPackage) url.searchParams.set('zip', manifest.value.webFlashPackage.url)
+    const packageUrl = manifest.value?.webFlashPackage?.url
+    if (packageUrl && new URL(packageUrl).protocol === 'https:') url.searchParams.set('zip', packageUrl)
     return url.toString()
   } catch {
     return SIFLI_WEB_FLASHER_URL + '?chip=SF32LB57&flash=NOR'
@@ -250,13 +286,18 @@ async function loadModels() {
     }
     const loadedModels = value.models as DeviceModel[]
     if (new Set(loadedModels.map((model) => model.id)).size !== loadedModels.length) throw new Error('Cloud 型号清单包含重复型号。')
-    models.value = loadedModels
-    if (!loadedModels.some((model) => model.id === selectedModelId.value)) selectedModelId.value = loadedModels[0].id
+    const availableModels = loadedModels.some((model) => model.id === SIFLI_MODEL_ID)
+      ? loadedModels
+      : [...loadedModels, TEMPORARY_SIFLI_MODEL]
+    models.value = availableModels
+    if (!availableModels.some((model) => model.id === selectedModelId.value)) selectedModelId.value = availableModels[0].id
     await loadManifest()
   } catch {
-    manifestError.value = '刷机信息加载失败，请刷新网页重试。'
-    models.value = []
+    manifestError.value = 'Cloud 型号清单不可用，当前显示临时支持的墨云芯版本。'
+    models.value = [TEMPORARY_SIFLI_MODEL]
+    selectedModelId.value = SIFLI_MODEL_ID
     manifest.value = null
+    await loadManifest()
   } finally {
     manifestLoading.value = false
   }
@@ -383,8 +424,15 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
   try {
     const releasePath = model.ota_channels?.[channel]?.release_manifest
       ?? `${model.resource_path}ota/${channel}/release.json`
-    const response = await fetch(cloudDownloadUrl(releasePath), { cache: 'no-store' })
+    let response: Response
+    try {
+      response = await fetch(cloudDownloadUrl(releasePath), { cache: 'no-store' })
+    } catch (error) {
+      if (useTemporarySifliRelease(request, model, channel)) return
+      throw error
+    }
     if (!response.ok) {
+      if (response.status === 404 && useTemporarySifliRelease(request, model, channel)) return
       throw new Error(channel === 'canary'
         ? 'Cloud 暂无可用的墨云芯 Canary 发布。'
         : `Cloud 暂无可用的墨云芯正式版发布（HTTP ${response.status}）。`)
@@ -434,6 +482,20 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
   } finally {
     if (request === manifestRequest) manifestLoading.value = false
   }
+}
+
+function useTemporarySifliRelease(request: number, model: DeviceModel, channel: FirmwareChannel) {
+  if (request !== manifestRequest || channel !== 'stable' || model.id !== SIFLI_MODEL_ID) return false
+  manifest.value = {
+    model_id: model.id,
+    channel,
+    version: TEMPORARY_SIFLI_RELEASE.version,
+    flash: null,
+    otaPackage: TEMPORARY_SIFLI_RELEASE.otaPackage,
+    webFlashPackage: TEMPORARY_SIFLI_RELEASE.webFlashPackage,
+  }
+  manifestError.value = ''
+  return true
 }
 
 function isResourceAsset(value: unknown): value is { path: string; bytes: number; sha256: string } {
@@ -975,12 +1037,16 @@ async function startResourceImport() {
         </p>
         <template v-if="isSifliModel">
           <p>
-            墨云芯使用 SF32LB57（NOR Flash）。请用 Chrome 或 Edge 打开 SiFli Web Flasher，选择 CH343 串口；
-            有网页刷机 ZIP 时会一并传给烧录器，也可以先下载 ZIP 后手动导入。
+            墨云芯使用 SF32LB57（NOR Flash）。请用 Chrome 或 Edge 连接 CH343 串口；
+            先下载网页刷机 ZIP，再在 SiFli Web Flasher 中选择“本地固件包”导入。OTA 更新包供设备 OTA 更新流程使用。
+            暂存文件由 HTTP 下载；如果浏览器拦截，请复制下载链接并在地址栏打开。
           </p>
           <div class="sifli-actions">
             <a class="sifli-link" :href="sifliWebFlasherUrl" target="_blank" rel="noopener noreferrer">
-              打开已配置 SF32LB57 / NOR 的 SiFli Web Flasher
+              打开 SF32LB57 / NOR 网页烧录器
+            </a>
+            <a class="sifli-link" :href="SIFLI_EPD_DOWNLOAD_URL" target="_blank" rel="noopener noreferrer">
+              查看 SiFli EPD 下载与烧录步骤
             </a>
             <a
               v-if="manifest?.webFlashPackage"
