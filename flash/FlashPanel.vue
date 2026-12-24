@@ -94,18 +94,18 @@ const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   },
 }
 const TEMPORARY_SIFLI_RELEASE = {
-  version: '0.1.0',
+  version: '0.1.1',
   otaPackage: {
     label: '墨云芯 OTA 更新包',
-    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.0/ota-package.zip?sign=SuIZeQQ4AQPmRVZ5fGAXUQCR9lO1oNh0u1rErAPfgQM=:0',
-    bytes: 7_504_763,
-    sha256: 'f8335df888c16b640413481ae6fa437df9048e6f17621e74b15fcac670d4c8ee',
+    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/ota-package.zip?sign=dBgcASihPsdbDOfVcv1IxldxyCAfXU8udvap5woLTu8=:0',
+    bytes: 8_601_061,
+    sha256: '89debd3b64ac7e2b6e95004dfeba22a043461dcda6ed1986cdf185013c014a01',
   },
   webFlashPackage: {
     label: '墨云芯 SiFli 网页刷机 ZIP',
-    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.0/firmware.zip?sign=ZdR_UfmtCVkSB5Hoe-83crR1DvjlJmDOU-yBVyhcVP0=:0',
-    bytes: 8_627_124,
-    sha256: 'aa627df5fd7296a21793a1be74a1741382705a572029dc25929357448ce813ea',
+    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/firmware.zip?sign=D4fuQdZq8vsl5zHlbu3v4-wjgFuzHXppkv-Gf8oT9ak=:0',
+    bytes: 8_399_359,
+    sha256: '0e6e5dab1e32fd6e1bd637fe4362f6b3f2a6f35e4817040bf8e87e36e2e80f6b',
   },
 }
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
@@ -1038,13 +1038,10 @@ async function startResourceImport() {
         <template v-if="isSifliModel">
           <p>
             墨云芯使用 SF32LB57（NOR Flash）。请用 Chrome 或 Edge 连接 CH343 串口；
-            先下载网页刷机 ZIP，再在 SiFli Web Flasher 中选择“本地固件包”导入。OTA 更新包供设备 OTA 更新流程使用。
-            暂存文件由 HTTP 下载；如果浏览器拦截，请复制下载链接并在地址栏打开。
+            烧录器已嵌入本页面。先下载网页刷机 ZIP，在下方窗口选择“导入 ZIP”，然后选择串口并开始烧录。
+            暂存文件由 HTTP 下载；如果浏览器拦截，请复制下载链接并在地址栏打开。OTA 更新包供设备 OTA 更新流程使用。
           </p>
           <div class="sifli-actions">
-            <a class="sifli-link" :href="sifliWebFlasherUrl" target="_blank" rel="noopener noreferrer">
-              打开 SF32LB57 / NOR 网页烧录器
-            </a>
             <a class="sifli-link" :href="SIFLI_EPD_DOWNLOAD_URL" target="_blank" rel="noopener noreferrer">
               查看 SiFli EPD 下载与烧录步骤
             </a>
@@ -1065,6 +1062,13 @@ async function startResourceImport() {
               下载 OTA 更新包 · {{ manifest.version }}
             </a>
           </div>
+          <iframe
+            class="sifli-flasher-frame"
+            :src="sifliWebFlasherUrl"
+            title="墨云芯 SF32LB57 页面内网页烧录器"
+            allow="serial"
+            referrerpolicy="no-referrer"
+          />
           <p v-if="manifest && !manifest.webFlashPackage && !manifest.otaPackage" class="connection-error" role="status">
             已读取 {{ manifest.version }} 版本清单，但该版本还没有发布网页刷机 ZIP 或 OTA 更新包。
           </p>
@@ -1185,6 +1189,15 @@ async function startResourceImport() {
 
 .sifli-link:hover {
   border-color: var(--vp-c-brand-1);
+}
+
+.sifli-flasher-frame {
+  display: block;
+  width: 100%;
+  min-height: 900px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: #fff;
 }
 
 .selection-form select {
@@ -1329,6 +1342,10 @@ async function startResourceImport() {
 
   .flash-panel {
     padding: 1.4rem 0;
+  }
+
+  .sifli-flasher-frame {
+    min-height: 980px;
   }
 }
 
