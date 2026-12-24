@@ -526,7 +526,7 @@ async function loadSifliFlasher() {
     sifliFlasherLoading.value = true
     sifliFlasherError.value = ''
     sifliFlasherLoad = (async () => {
-      const moduleUrl = docsAssetUrl('flash/vendor/sifli-web-flasher.mjs')
+      const moduleUrl = docsAssetUrl('flash/vendor/sifli-web-flasher.js')
       const module = await import(/* @vite-ignore */ moduleUrl) as SifliWebFlasherModule
       await module.initFlasher(docsAssetUrl('flash/vendor/sifli-sftool.wasm'))
       sifliFlasherModule = module
