@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Circle, CircleCheck, CircleX, LoaderCircle } from '@lucide/vue'
 import { ESPLoader, Transport } from 'esptool-js'
+import { strFromU8, unzipSync } from 'fflate'
 // spark-md5 does not publish its own TypeScript declarations.
 // @ts-expect-error -- CommonJS package without declaration files.
 import SparkMD5 from 'spark-md5'
@@ -56,6 +57,7 @@ type FirmwareManifest = {
 }
 type FlashState =
   | 'start' | 'ready' | 'flashing' | 'complete' | 'error'
+  | 'sifli_flashing' | 'sifli_complete' | 'sifli_error'
   | 'resources' | 'resource_importing' | 'resource_complete' | 'resource_error'
 type BrowserSerialPort = SerialPortHandle & {
   open(options: { baudRate: number }): Promise<void>
@@ -67,13 +69,34 @@ type BrowserSerialPort = SerialPortHandle & {
 type SerialApi = {
   requestPort(options: { filters: Array<{ usbVendorId: number; usbProductId: number }> }): Promise<SerialPortHandle>
 }
+type SifliPackageEntry = { name: string; data: Uint8Array }
+type SifliManifestEntry = { path: string; address: number }
+type SifliSerialConnection = {
+  requestAndOpen(baudRate?: number): Promise<void>
+  isOpen(): boolean
+  close(): Promise<void>
+}
+type SifliFlashImage = { file: File; data: Uint8Array; address: number }
+type SifliWebFlasherModule = {
+  SerialConnection: { new (): SifliSerialConnection; supported(): boolean }
+  initFlasher(moduleOrPath?: URL | string): Promise<unknown>
+  parseManifest(name: string, text: string): { entries: SifliManifestEntry[]; options?: { chip?: string | null; memory?: string | null } | null }
+  findImage(files: SifliPackageEntry[], manifestName: string, path: string): SifliPackageEntry | null
+  normalizePath(path: string): string
+  flashImages(
+    connection: SifliSerialConnection,
+    images: SifliFlashImage[],
+    signal: AbortSignal,
+    ui: { status: HTMLElement; progress: HTMLProgressElement; percent: HTMLElement; log: HTMLElement },
+    family: string,
+  ): Promise<void>
+}
 
 const CLOUD_ORIGIN = 'https://cdn.xmoa.smn.icu'
 const DOWNLOADS_PATH = '/downloads/'
 const RESOURCE_BLOCK_BYTES = 16 * 1024
 const deviceFilters = [{ usbVendorId: 0x303a, usbProductId: 0x1001 }]
 const SIFLI_WEB_FLASHER_URL = 'https://wiki.sifli.com/tools/sftool/index.html'
-const SIFLI_EPD_DOWNLOAD_URL = 'https://epd.sifli.com/download/'
 const SIFLI_MODEL_ID = 'mindreset-sf32lb57-epd-gyd7n6'
 const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   id: SIFLI_MODEL_ID,
@@ -97,13 +120,13 @@ const TEMPORARY_SIFLI_RELEASE = {
   version: '0.1.1',
   otaPackage: {
     label: '墨云芯 OTA 更新包',
-    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/ota-package.zip?sign=dBgcASihPsdbDOfVcv1IxldxyCAfXU8udvap5woLTu8=:0',
+    url: 'https://justreadpan.smn.icu/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/ota-package.zip?sign=dBgcASihPsdbDOfVcv1IxldxyCAfXU8udvap5woLTu8=:0',
     bytes: 8_601_061,
     sha256: '89debd3b64ac7e2b6e95004dfeba22a043461dcda6ed1986cdf185013c014a01',
   },
   webFlashPackage: {
     label: '墨云芯 SiFli 网页刷机 ZIP',
-    url: 'http://wall.smn.icu:60000/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/firmware.zip?sign=D4fuQdZq8vsl5zHlbu3v4-wjgFuzHXppkv-Gf8oT9ak=:0',
+    url: 'https://justreadpan.smn.icu/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/firmware.zip?sign=D4fuQdZq8vsl5zHlbu3v4-wjgFuzHXppkv-Gf8oT9ak=:0',
     bytes: 8_399_359,
     sha256: '0e6e5dab1e32fd6e1bd637fe4362f6b3f2a6f35e4817040bf8e87e36e2e80f6b',
   },
@@ -130,38 +153,43 @@ const resourceProgress = ref(0)
 const resourceStatus = ref('')
 const resourceError = ref('')
 const resourceResult = ref<'installed' | 'already' | 'not-needed' | ''>('')
+const sifliFlasherReady = ref(false)
+const sifliFlasherLoading = ref(false)
+const sifliFlasherError = ref('')
+const sifliStatusElement = ref<HTMLElement | null>(null)
+const sifliProgressElement = ref<HTMLProgressElement | null>(null)
+const sifliPercentElement = ref<HTMLElement | null>(null)
+const sifliLogElement = ref<HTMLElement | null>(null)
 let resolveFlashConfirmation: ((confirmed: boolean) => void) | null = null
 let activeTransport: Transport | null = null
+let sifliFlasherModule: SifliWebFlasherModule | null = null
+let sifliFlasherLoad: Promise<void> | null = null
+let activeSifliConnection: SifliSerialConnection | null = null
 let manifestRequest = 0
 
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) ?? null)
 const isSifliModel = computed(() => selectedModel.value?.programmer === 'sifli-sftool')
+const canSifliFlash = computed(() => Boolean(manifest.value?.webFlashPackage) && sifliFlasherReady.value)
 const firmwareName = computed(() => {
   if (!selectedModel.value) return 'JustRead'
   return `${selectedModel.value.display_name} · JustRead${manifest.value?.version ? ` ${manifest.value.version}` : ''}`
 })
 const canFlash = computed(() => Boolean(manifest.value?.flash?.files.length))
-const sifliWebFlasherUrl = computed(() => {
-  if (!isSifliModel.value || !selectedModel.value) return ''
-  try {
-    const url = new URL(selectedModel.value.sifli_web_flasher_url ?? SIFLI_WEB_FLASHER_URL)
-    url.searchParams.set('chip', 'SF32LB57')
-    url.searchParams.set('flash', 'NOR')
-    const packageUrl = manifest.value?.webFlashPackage?.url
-    if (packageUrl && new URL(packageUrl).protocol === 'https:') url.searchParams.set('zip', packageUrl)
-    return url.toString()
-  } catch {
-    return SIFLI_WEB_FLASHER_URL + '?chip=SF32LB57&flash=NOR'
-  }
-})
 const resourceCompletionText = computed(() => {
   if (resourceResult.value === 'already') return '设备已有有效系统字体，请继续在设备屏幕完成首次启动引导。'
   if (resourceResult.value === 'not-needed') return '设备当前不需要导入首次启动资源。'
   return '系统字体已写入设备 SD 卡。请在设备屏幕上选择登录或注册云账户，或暂不使用并进入书架。'
 })
 
-onMounted(() => { void loadModels() })
-onBeforeUnmount(() => { settleFlashConfirmation(false) })
+onMounted(() => {
+  void loadModels().then(() => {
+    if (isSifliModel.value) void loadSifliFlasher()
+  })
+})
+onBeforeUnmount(() => {
+  settleFlashConfirmation(false)
+  if (activeSifliConnection) void activeSifliConnection.close()
+})
 
 function cloudDownloadUrl(path: string) {
   if (!path.startsWith(DOWNLOADS_PATH) || path.includes('..')) throw new Error('Cloud 下载路径无效。')
@@ -484,6 +512,171 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
   }
 }
 
+function docsAssetUrl(path: string) {
+  const base = new URL(import.meta.env.BASE_URL, window.location.origin)
+  return new URL(path.replace(/^\/+/, ''), base).toString()
+}
+
+async function loadSifliFlasher() {
+  if (sifliFlasherModule) {
+    sifliFlasherReady.value = true
+    return
+  }
+  if (!sifliFlasherLoad) {
+    sifliFlasherLoading.value = true
+    sifliFlasherError.value = ''
+    sifliFlasherLoad = (async () => {
+      const moduleUrl = docsAssetUrl('flash/vendor/sifli-web-flasher.mjs')
+      const module = await import(/* @vite-ignore */ moduleUrl) as SifliWebFlasherModule
+      await module.initFlasher(docsAssetUrl('flash/vendor/sifli-sftool.wasm'))
+      sifliFlasherModule = module
+      sifliFlasherReady.value = true
+    })()
+  }
+  try {
+    await sifliFlasherLoad
+  } catch (error) {
+    sifliFlasherReady.value = false
+    sifliFlasherError.value = error instanceof Error
+      ? `SiFli 刷写组件加载失败：${error.message}`
+      : 'SiFli 刷写组件加载失败，请刷新页面后重试。'
+  } finally {
+    sifliFlasherLoading.value = false
+    sifliFlasherLoad = null
+  }
+}
+
+function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
+  let unpackedBytes = 0
+  const packageFiles = Object.entries(unzipSync(data, {
+    filter: (file) => {
+      if (file.originalSize > 64 * 1024 * 1024) throw new Error('刷机 ZIP 中的单个文件超过 64 MiB，已停止解析。')
+      unpackedBytes += file.originalSize
+      if (unpackedBytes > 128 * 1024 * 1024) throw new Error('刷机 ZIP 解压后超过 128 MiB，已停止解析。')
+      return true
+    },
+  }))
+    .filter(([name]) => !name.endsWith('/'))
+    .map(([name, fileData]) => ({ name: flasher.normalizePath(name), data: fileData }))
+  if (!packageFiles.length || packageFiles.length > 10000) throw new Error('网页刷机 ZIP 文件数量无效。')
+  const byLowerCasePath = new Set<string>()
+  for (const file of packageFiles) {
+    const normalized = file.name.toLowerCase()
+    if (byLowerCasePath.has(normalized)) throw new Error(`刷机 ZIP 包含重复路径：${file.name}`)
+    byLowerCasePath.add(normalized)
+  }
+
+  const manifestNames = ['sftool_param.json', 'imgburnlist.ini', 'downfile.ini']
+  const packageManifest = manifestNames
+    .map((name) => packageFiles.find((file) => file.name.split('/').at(-1)?.toLowerCase() === name))
+    .find((file) => file !== undefined)
+  if (!packageManifest) throw new Error('刷机 ZIP 中没有 SiFli 烧录清单。')
+
+  const parsed = flasher.parseManifest(packageManifest.name, strFromU8(packageManifest.data))
+  if (parsed.options?.chip && parsed.options.chip.toUpperCase() !== 'SF32LB57') {
+    throw new Error(`ZIP 目标芯片是 ${parsed.options.chip}，与 SF32LB57 不匹配。`)
+  }
+  if (parsed.options?.memory && parsed.options.memory.toLowerCase() !== 'nor') {
+    throw new Error(`ZIP Flash 类型是 ${parsed.options.memory}，墨云芯要求 NOR。`)
+  }
+  if (!Array.isArray(parsed.entries) || parsed.entries.length < 1 || parsed.entries.length > 256) {
+    throw new Error('刷机 ZIP 中的分区清单无效。')
+  }
+
+  const images = parsed.entries.map((entry) => {
+    const path = flasher.normalizePath(entry.path)
+    if (!Number.isSafeInteger(entry.address) || entry.address < 0 || entry.address > 0xffffffff) {
+      throw new Error(`分区地址无效：${path}`)
+    }
+    const file = flasher.findImage(packageFiles, packageManifest.name, path)
+    if (!file?.data?.byteLength) throw new Error(`刷机 ZIP 缺少分区镜像：${path}`)
+    return {
+      file: new File([file.data], path.split('/').at(-1) || 'firmware.bin', { type: 'application/octet-stream' }),
+      data: file.data,
+      address: entry.address,
+    }
+  }).sort((left, right) => left.address - right.address)
+
+  for (let index = 1; index < images.length; index += 1) {
+    const previous = images[index - 1]
+    if (previous.address + previous.data.byteLength > images[index].address) {
+      throw new Error('刷机 ZIP 中的分区地址重叠，已停止刷写。')
+    }
+  }
+  return images
+}
+
+async function startSifliFlashing() {
+  const flasher = sifliFlasherModule
+  const packageAsset = manifest.value?.webFlashPackage
+  if (isBusy.value || !flasher || !packageAsset) return
+  if (!window.isSecureContext || !flasher.SerialConnection.supported()) {
+    errorMessage.value = '请使用 HTTPS 下桌面版 Chrome 或 Edge。'
+    flashState.value = 'sifli_error'
+    return
+  }
+
+  const connection = new flasher.SerialConnection()
+  let portPromise: Promise<void>
+  try {
+    // Web Serial requires requestPort() to run directly from this button gesture.
+    portPromise = connection.requestAndOpen(1_000_000)
+  } catch (error) {
+    flashState.value = 'sifli_error'
+    errorMessage.value = error instanceof Error ? error.message : '无法打开串口选择器。'
+    return
+  }
+
+  isBusy.value = true
+  flashState.value = 'sifli_flashing'
+  errorMessage.value = ''
+  pendingFirmwareName.value = `墨云芯 · JustRead ${manifest.value?.version ?? ''}`
+  activeSifliConnection = connection
+  try {
+    await nextTick()
+    const statusElement = sifliStatusElement.value
+    const progressElement = sifliProgressElement.value
+    const percentElement = sifliPercentElement.value
+    const logElement = sifliLogElement.value
+    if (!statusElement || !progressElement || !percentElement || !logElement) {
+      throw new Error('刷写状态面板未就绪。')
+    }
+    statusElement.textContent = '等待选择 USB 串口…'
+    progressElement.value = 0
+    percentElement.textContent = '0%'
+    logElement.textContent = ''
+    await portPromise
+
+    statusElement.textContent = '下载并校验固件 ZIP…'
+    const archive = await fetchVerifiedAsset(packageAsset, packageAsset.label)
+    statusElement.textContent = '解析分区清单…'
+    const images = parseSifliPackage(archive, flasher)
+
+    const abortController = new AbortController()
+    await flasher.flashImages(connection, images, abortController.signal, {
+      status: statusElement,
+      progress: progressElement,
+      percent: percentElement,
+      log: logElement,
+    }, 'SF32LB57')
+    flashState.value = 'sifli_complete'
+    statusElement.textContent = '固件刷写完成，请断开 USB 后重新上电。'
+  } catch (error) {
+    const canceledPortPicker = error instanceof DOMException && error.name === 'NotFoundError'
+    if (canceledPortPicker) {
+      flashState.value = 'start'
+      errorMessage.value = ''
+    } else {
+      flashState.value = 'sifli_error'
+      errorMessage.value = error instanceof Error ? error.message : '刷写失败，请检查串口连接后重试。'
+    }
+  } finally {
+    try { await connection.close() } catch { /* device may disconnect after flashing */ }
+    if (activeSifliConnection === connection) activeSifliConnection = null
+    isBusy.value = false
+  }
+}
+
 function useTemporarySifliRelease(request: number, model: DeviceModel, channel: FirmwareChannel) {
   if (request !== manifestRequest || channel !== 'stable' || model.id !== SIFLI_MODEL_ID) return false
   manifest.value = {
@@ -514,6 +707,7 @@ function changeModel(event: Event) {
   flashState.value = 'start'
   errorMessage.value = ''
   void loadManifest()
+  if (models.value.find((model) => model.id === nextModelId)?.programmer === 'sifli-sftool') void loadSifliFlasher()
 }
 
 function changeChannel(event: Event) {
@@ -969,6 +1163,19 @@ async function startResourceImport() {
         <p v-if="resourceError" class="connection-error" role="alert">{{ resourceError }}</p>
         <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
       </div>
+      <div v-else-if="flashState === 'sifli_flashing' || flashState === 'sifli_complete' || flashState === 'sifli_error'" class="flash-progress">
+        <p class="flash-status">
+          {{ flashState === 'sifli_complete' ? '刷机完成' : flashState === 'sifli_error' ? '刷写失败' : '正在烧录' + pendingFirmwareName + '…' }}
+        </p>
+        <p ref="sifliStatusElement" class="sifli-status">等待选择 USB 串口…</p>
+        <div class="sifli-progress-row">
+          <progress ref="sifliProgressElement" class="sifli-progress" max="100" value="0" aria-label="墨云芯刷写进度" />
+          <span ref="sifliPercentElement" class="step-percent">0%</span>
+        </div>
+        <pre ref="sifliLogElement" class="sifli-log" aria-live="polite" />
+        <p v-if="flashState === 'sifli_error'" class="connection-error" role="alert">{{ errorMessage }}</p>
+        <VPButton v-if="flashState !== 'sifli_flashing'" text="返回设备选择" theme="alt" @click="returnToSelection" />
+      </div>
       <div v-else-if="flashState === 'flashing' || flashState === 'complete' || flashState === 'error'" class="flash-progress">
         <p class="flash-status">{{ flashState === 'complete' ? '刷机完成' : flashState === 'error' ? '刷写失败' : '正在烧录' + pendingFirmwareName + '…' }}</p>
         <p v-if="status">{{ status }}</p>
@@ -1037,22 +1244,16 @@ async function startResourceImport() {
         </p>
         <template v-if="isSifliModel">
           <p>
-            墨云芯使用 SF32LB57（NOR Flash）。请用 Chrome 或 Edge 连接 CH343 串口；
-            烧录器已嵌入本页面。先下载网页刷机 ZIP，在下方窗口选择“导入 ZIP”，然后选择串口并开始烧录。
-            暂存文件由 HTTP 下载；如果浏览器拦截，请复制下载链接并在地址栏打开。OTA 更新包供设备 OTA 更新流程使用。
+            墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 USB 连接设备。
+            点击下方按钮后选择 CH343 串口；页面会自动下载、校验并烧写 {{ manifest?.version ?? '当前版本' }} 固件，无需手动下载 ZIP。
           </p>
           <div class="sifli-actions">
-            <a class="sifli-link" :href="SIFLI_EPD_DOWNLOAD_URL" target="_blank" rel="noopener noreferrer">
-              查看 SiFli EPD 下载与烧录步骤
-            </a>
-            <a
-              v-if="manifest?.webFlashPackage"
-              class="sifli-link"
-              :href="manifest.webFlashPackage.url"
-              :download="`${selectedModel.id}-${manifest.version}-web-flash.zip`"
-            >
-              下载网页刷机 ZIP · {{ manifest.version }}
-            </a>
+            <VPButton
+              :text="sifliFlasherLoading ? '正在准备刷写器…' : isBusy ? '正在刷写…' : '连接设备并一键刷写'"
+              size="big"
+              :disabled="isBusy || manifestLoading || !canSifliFlash"
+              @click="startSifliFlashing"
+            />
             <a
               v-if="manifest?.otaPackage"
               class="sifli-link"
@@ -1062,15 +1263,11 @@ async function startResourceImport() {
               下载 OTA 更新包 · {{ manifest.version }}
             </a>
           </div>
-          <iframe
-            class="sifli-flasher-frame"
-            :src="sifliWebFlasherUrl"
-            title="墨云芯 SF32LB57 页面内网页烧录器"
-            allow="serial"
-            referrerpolicy="no-referrer"
-          />
-          <p v-if="manifest && !manifest.webFlashPackage && !manifest.otaPackage" class="connection-error" role="status">
-            已读取 {{ manifest.version }} 版本清单，但该版本还没有发布网页刷机 ZIP 或 OTA 更新包。
+          <p v-if="sifliFlasherLoading" role="status">正在准备 SiFli 刷写组件…</p>
+          <p v-if="sifliFlasherError" class="connection-error" role="alert">{{ sifliFlasherError }}</p>
+          <VPButton v-if="sifliFlasherError" text="重试加载刷写器" theme="alt" :disabled="sifliFlasherLoading" @click="loadSifliFlasher" />
+          <p v-if="manifest && !manifest.webFlashPackage" class="connection-error" role="status">
+            已读取 {{ manifest.version }} 版本清单，但该版本没有可用于一键刷写的固件包。
           </p>
         </template>
         <template v-else>
@@ -1191,13 +1388,37 @@ async function startResourceImport() {
   border-color: var(--vp-c-brand-1);
 }
 
-.sifli-flasher-frame {
-  display: block;
+.sifli-status {
+  margin: 0;
+}
+
+.sifli-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sifli-progress {
+  flex: 1;
+  min-width: 0;
+  height: 0.5rem;
+  accent-color: var(--vp-c-brand-1);
+}
+
+.sifli-log {
+  box-sizing: border-box;
   width: 100%;
-  min-height: 900px;
+  max-height: 18rem;
+  margin: 0;
+  overflow: auto;
   border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: #fff;
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .selection-form select {
@@ -1344,9 +1565,6 @@ async function startResourceImport() {
     padding: 1.4rem 0;
   }
 
-  .sifli-flasher-frame {
-    min-height: 980px;
-  }
 }
 
 @keyframes spin {

@@ -1,0 +1,5 @@
+The SiFli Web Flasher JavaScript module and WebAssembly runtime in this directory
+are distributed from the official SiFli Web Flasher at
+https://wiki.sifli.com/tools/sftool/index.html . The corresponding SiFli sftool
+project is licensed under Apache-2.0; see LICENSE-sftool.txt and
+https://github.com/OpenSiFli/sftool .

@@ -14,6 +14,9 @@ importers:
       esptool-js:
         specifier: ^0.7.0
         version: 0.7.0
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       spark-md5:
         specifier: ^3.0.2
         version: 3.0.2
@@ -459,6 +462,9 @@ packages:
     peerDependenciesMeta:
       picomatch:
         optional: true
+
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   focus-trap@8.2.3:
     resolution: {integrity: sha512-LTNHZwcFM7bSdU1cG1ExoaTEzoGmdjw+EzDotolZmLTCbm0ll2k6J3NL+WfqP14nGLxAp+XDJgwlT2DtNhcukA==}
@@ -1288,6 +1294,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.4: {}
 
   focus-trap@8.2.3:
     dependencies:
