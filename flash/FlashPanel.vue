@@ -74,6 +74,7 @@ type SifliManifestEntry = { path: string; address: number }
 type SifliSerialConnection = {
   requestAndOpen(baudRate?: number): Promise<void>
   isOpen(): boolean
+  write(data: Uint8Array): Promise<void>
   close(): Promise<void>
 }
 type SifliFlashImage = { file: File; data: Uint8Array; address: number }
@@ -659,8 +660,14 @@ async function startSifliFlashing() {
       percent: percentElement,
       log: logElement,
     }, 'SF32LB57')
+    statusElement.textContent = '固件刷写完成，正在发送串口复位命令…'
+    try {
+      await connection.write(new TextEncoder().encode('\r\nreboot\r\n'))
+      statusElement.textContent = '固件刷写完成，已通过串口发送 reboot 复位命令。'
+    } catch {
+      statusElement.textContent = '固件已刷写完成，但复位命令发送失败。请断开 USB 后重新上电。'
+    }
     flashState.value = 'sifli_complete'
-    statusElement.textContent = '固件刷写完成，请断开 USB 后重新上电。'
   } catch (error) {
     const canceledPortPicker = error instanceof DOMException && error.name === 'NotFoundError'
     if (canceledPortPicker) {
