@@ -36,7 +36,7 @@ export {
     Mt as findImage, ot as normalizePath, dt as initFlasher
 };
 
-export async function flashImages(connection, images, signal, ui, family) {
+export async function flashImages(connection, images, signal, ui, family, eraseAll = false) {
     if (q || s.firmwareList || !connection.isOpen()) throw new Error("Serial connection is not ready");
     q = true;
     g = connection;
@@ -47,7 +47,7 @@ export async function flashImages(connection, images, signal, ui, family) {
         X(0);
         await Mr(signal);
         X(30);
-        await Fr(images, true, false, signal);
+        await Fr(images, true, eraseAll, signal);
         R(signal);
         X(100);
     } finally {

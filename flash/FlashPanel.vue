@@ -90,6 +90,7 @@ type SifliWebFlasherModule = {
     signal: AbortSignal,
     ui: { status: HTMLElement; progress: HTMLProgressElement; percent: HTMLElement; log: HTMLElement },
     family: string,
+    eraseAll: boolean,
   ): Promise<void>
 }
 
@@ -146,6 +147,7 @@ const activeStepIndex = ref(0)
 const progress = ref(0)
 const status = ref('')
 const pendingFirmwareName = ref('')
+const confirmDetails = ref('')
 const confirmDialog = ref<HTMLDialogElement | null>(null)
 const manifest = ref<FirmwareManifest | null>(null)
 const manifestLoading = ref(true)
@@ -567,11 +569,8 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
     byLowerCasePath.add(normalized)
   }
 
-  const manifestNames = ['sftool_param.json', 'imgburnlist.ini', 'downfile.ini']
-  const packageManifest = manifestNames
-    .map((name) => packageFiles.find((file) => file.name.split('/').at(-1)?.toLowerCase() === name))
-    .find((file) => file !== undefined)
-  if (!packageManifest) throw new Error('刷机 ZIP 中没有 SiFli 烧录清单。')
+  const packageManifest = packageFiles.find((file) => file.name.split('/').at(-1)?.toLowerCase() === 'sftool_param.json')
+  if (!packageManifest) throw new Error('网页完整刷机要求工厂清单 sftool_param.json；此 ZIP 可能是保留数据升级包。')
 
   const parsed = flasher.parseManifest(packageManifest.name, strFromU8(packageManifest.data))
   if (parsed.options?.chip && parsed.options.chip.toUpperCase() !== 'SF32LB57') {
@@ -650,8 +649,14 @@ async function startSifliFlashing() {
 
     statusElement.textContent = '下载并校验固件 ZIP…'
     const archive = await fetchVerifiedAsset(packageAsset, packageAsset.label)
-    statusElement.textContent = '解析分区清单…'
+    statusElement.textContent = '解析完整工厂分区清单…'
     const images = parseSifliPackage(archive, flasher)
+
+    confirmDetails.value = `将先擦除整片 NOR Flash，再写入工厂清单中的全部 ${images.length} 个分区镜像并回读校验。设备中的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，确定继续吗？`
+    if (!(await confirmPartitionFlash())) {
+      flashState.value = 'start'
+      return
+    }
 
     const abortController = new AbortController()
     await flasher.flashImages(connection, images, abortController.signal, {
@@ -659,7 +664,7 @@ async function startSifliFlashing() {
       progress: progressElement,
       percent: percentElement,
       log: logElement,
-    }, 'SF32LB57')
+    }, 'SF32LB57', true)
     statusElement.textContent = '固件刷写完成，正在发送串口复位命令…'
     try {
       await connection.write(new TextEncoder().encode('\r\nreboot\r\n'))
@@ -807,6 +812,7 @@ async function startFlashing() {
   const targetFirmwareName = pendingFirmwareName.value
   isBusy.value = true
   try {
+    confirmDetails.value = '将根据当前刷机清单写入固件分区。请保持设备连接，确定继续吗？'
     if (!(await confirmPartitionFlash())) return
     flashState.value = 'flashing'
     errorMessage.value = ''
@@ -1252,11 +1258,12 @@ async function startResourceImport() {
         <template v-if="isSifliModel">
           <p>
             墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 USB 连接设备。
-            点击下方按钮后选择 CH343 串口；页面会自动下载、校验并烧写 {{ manifest?.version ?? '当前版本' }} 固件，无需手动下载 ZIP。
+            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部固件分区并通过串口复位。
+            此操作会清除设备内的用户数据、设置和蓝牙配对信息。
           </p>
           <div class="sifli-actions">
             <VPButton
-              :text="sifliFlasherLoading ? '正在准备刷写器…' : isBusy ? '正在刷写…' : '连接设备并一键刷写'"
+              :text="sifliFlasherLoading ? '正在准备刷写器…' : isBusy ? '正在完整刷写…' : '连接设备并完整刷写'"
               size="big"
               :disabled="isBusy || manifestLoading || !canSifliFlash"
               @click="startSifliFlashing"
@@ -1300,6 +1307,7 @@ async function startResourceImport() {
       @click.self="settleFlashConfirmation(false)"
     >
       <h2 id="flash-confirm-title" class="flash-confirm-title">确认刷写 {{ pendingFirmwareName }}</h2>
+      <p class="flash-confirm-details">{{ confirmDetails }}</p>
       <div class="dialog-actions">
         <VPButton text="取消" theme="alt" @click="settleFlashConfirmation(false)" />
         <VPButton text="确定" @click="settleFlashConfirmation(true)" />
@@ -1363,6 +1371,11 @@ async function startResourceImport() {
   font: inherit;
   font-weight: 600;
   line-height: 1.4;
+}
+
+.flash-confirm-details {
+  margin: 0.75rem 0 1rem;
+  line-height: 1.5;
 }
 
 .dialog-actions {
