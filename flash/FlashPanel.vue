@@ -119,18 +119,18 @@ const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   },
 }
 const TEMPORARY_SIFLI_RELEASE = {
-  version: '0.1.1',
+  version: "0.1.12",
   otaPackage: {
     label: '墨云芯 OTA 更新包',
-    url: 'https://justreadpan.smn.icu/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/ota-package.zip?sign=dBgcASihPsdbDOfVcv1IxldxyCAfXU8udvap5woLTu8=:0',
-    bytes: 8_601_061,
-    sha256: '89debd3b64ac7e2b6e95004dfeba22a043461dcda6ed1986cdf185013c014a01',
+    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.12/ota-package.zip?sign=FMQLr1hjqsyR7zXWMFOLfq0u7GaarGrVF764aA2t6-M=:0",
+    bytes: 8_414_262,
+    sha256: '1879480926084831ae008bda6666c5376991af978655dbf7812f967becec3b84',
   },
   webFlashPackage: {
     label: '墨云芯 SiFli 网页刷机 ZIP',
-    url: 'https://justreadpan.smn.icu/p/guest/mindreset-sf32lb57-epd-gyd7n6/stable/0.1.1/firmware.zip?sign=D4fuQdZq8vsl5zHlbu3v4-wjgFuzHXppkv-Gf8oT9ak=:0',
-    bytes: 8_399_359,
-    sha256: '0e6e5dab1e32fd6e1bd637fe4362f6b3f2a6f35e4817040bf8e87e36e2e80f6b',
+    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.12/firmware.zip?sign=iGQNFP8AiGeDcazbOqkkQpnREd4aEMJiyHsEfliMsx4=:0",
+    bytes: 8_502_775,
+    sha256: 'e375f0a479b2f90ae4f86696bcd49113bf17e6436ea627fc46a4cb9e0190f76b',
   },
 }
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
