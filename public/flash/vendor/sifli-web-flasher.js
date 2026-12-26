@@ -55,3 +55,18 @@ export async function flashImages(connection, images, signal, ui, family, eraseA
         q = false;
     }
 }
+
+export async function softReset(connection, signal) {
+    if (q || s.firmwareList || !connection.isOpen() || !y) {
+        throw new Error("Serial connection is not ready for soft reset");
+    }
+    q = true;
+    g = connection;
+    try {
+        const response = await Ot(y.soft_reset_command(), 4000, signal);
+        if (response !== "OK") throw new Error(`SiFli soft reset returned ${response}`);
+    } finally {
+        g = null;
+        q = false;
+    }
+}

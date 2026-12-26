@@ -88,6 +88,7 @@ type SifliWebFlasherModule = {
   parseManifest(name: string, text: string): { entries: SifliManifestEntry[]; options?: { chip?: string | null; memory?: string | null } | null }
   findImage(files: SifliPackageEntry[], manifestName: string, path: string): SifliPackageEntry | null
   normalizePath(path: string): string
+  softReset(connection: SifliSerialConnection, signal?: AbortSignal): Promise<void>
   flashImages(
     connection: SifliSerialConnection,
     images: SifliFlashImage[],
@@ -642,8 +643,9 @@ async function resetSifliDevice(connection: SifliSerialConnection) {
 
 async function startSifliFlashing() {
   const flasher = sifliFlasherModule
-  const packageAsset = manifest.value?.webFlashPackage
-  if (isBusy.value || !flasher || !packageAsset) return
+  // Use the complete factory image ZIP only. OTA packages are for updates from a running OS.
+  const factoryFlashPackage = manifest.value?.webFlashPackage
+  if (isBusy.value || !flasher || !factoryFlashPackage) return
   if (!window.isSecureContext || !flasher.SerialConnection.supported()) {
     errorMessage.value = '请使用 HTTPS 下桌面版 Chrome 或 Edge。'
     flashState.value = 'sifli_error'
@@ -682,7 +684,7 @@ async function startSifliFlashing() {
     await portPromise
 
     statusElement.textContent = '下载并校验固件 ZIP…'
-    const archive = await fetchVerifiedAsset(packageAsset, packageAsset.label)
+    const archive = await fetchVerifiedAsset(factoryFlashPackage, factoryFlashPackage.label)
     statusElement.textContent = '解析完整工厂分区清单…'
     const images = parseSifliPackage(archive, flasher)
 
@@ -699,13 +701,27 @@ async function startSifliFlashing() {
       percent: percentElement,
       log: logElement,
     }, 'SF32LB57', true)
-    statusElement.textContent = '整片 NOR 已擦除并写入全部工厂分区，正在释放 BOOT 并通过 RTS 复位…'
+    statusElement.textContent = '整片 NOR 已擦除并写入全部工厂分区，正在发送 SiFli burn_reset…'
+    logElement.textContent += '\n发送 SFTool burn_reset 软件复位命令…\n'
     try {
-      await resetSifliDevice(connection)
-      statusElement.textContent = '完整刷写完成，已释放 DTR 并发送 RTS 硬复位信号。'
-    } catch (error) {
-      statusElement.textContent = '完整固件已写入并校验，但 CH343 硬复位信号未能完整发送。'
-      errorMessage.value = `固件已完整写入，但自动复位失败：${error instanceof Error ? error.message : '串口控制线操作失败'}。请检查 CH343 驱动与 RTS/DTR 接线，再手动复位或重新上电。`
+      await flasher.softReset(connection)
+      await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
+      statusElement.textContent = '完整刷写完成，SFTool 已确认 burn_reset 复位命令。'
+      logElement.textContent += 'SFTool burn_reset 已确认，等待设备启动完成。\n'
+    } catch (softResetError) {
+      const softResetMessage = softResetError instanceof Error ? softResetError.message : '未收到 burn_reset 确认'
+      logElement.textContent += `软件复位无确认：${softResetMessage}\n改用 CH343 RTS 硬复位…\n`
+      statusElement.textContent = '软件复位未确认，正在释放 BOOT 并通过 CH343 RTS 硬复位…'
+      try {
+        await resetSifliDevice(connection)
+        statusElement.textContent = '完整刷写完成，已通过 CH343 RTS 发送硬复位信号。'
+        logElement.textContent += 'RTS 硬复位信号已发送，等待设备启动完成。\n'
+      } catch (hardwareResetError) {
+        const hardwareResetMessage = hardwareResetError instanceof Error ? hardwareResetError.message : 'RTS/DTR 控制线操作失败'
+        statusElement.textContent = '完整固件已写入并校验，但软件复位与 RTS 硬复位都未确认。'
+        errorMessage.value = `固件已完整写入；SFTool 复位失败：${softResetMessage}；CH343 RTS 复位失败：${hardwareResetMessage}。请保持设备连接并手动复位或重新上电。`
+        logElement.textContent += `RTS 硬复位失败：${hardwareResetMessage}\n`
+      }
     }
     flashState.value = 'sifli_complete'
   } catch (error) {
@@ -1293,7 +1309,7 @@ async function startResourceImport() {
         <template v-if="isSifliModel">
           <p>
             墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。
-            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部工厂分区；完成后释放 DTR 并脉冲 RTS# 硬复位。
+            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 完整工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部工厂分区；完成后先发送 Sifli burn_reset，未收到确认时再释放 DTR 并脉冲 RTS# 硬复位。
             此操作会清除设备内的用户数据、设置和蓝牙配对信息。
           </p>
           <div class="sifli-flash-mode" aria-label="墨云芯烧录方式">
