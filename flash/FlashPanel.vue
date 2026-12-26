@@ -72,15 +72,19 @@ type SerialApi = {
 type SifliPackageEntry = { name: string; data: Uint8Array }
 type SifliManifestEntry = { path: string; address: number }
 type SifliSerialConnection = {
-  requestAndOpen(baudRate?: number): Promise<void>
+  requestAndOpen(
+    baudRate?: number,
+    filters?: Array<{ usbVendorId: number; usbProductId?: number }>,
+  ): Promise<void>
   isOpen(): boolean
-  write(data: Uint8Array): Promise<void>
+  setDtr(asserted: boolean): Promise<void>
+  setRts(asserted: boolean): Promise<void>
   close(): Promise<void>
 }
 type SifliFlashImage = { file: File; data: Uint8Array; address: number }
 type SifliWebFlasherModule = {
   SerialConnection: { new (): SifliSerialConnection; supported(): boolean }
-  initFlasher(moduleOrPath?: URL | string): Promise<unknown>
+  initFlasher(options?: URL | string | { module_or_path?: URL | string }): Promise<unknown>
   parseManifest(name: string, text: string): { entries: SifliManifestEntry[]; options?: { chip?: string | null; memory?: string | null } | null }
   findImage(files: SifliPackageEntry[], manifestName: string, path: string): SifliPackageEntry | null
   normalizePath(path: string): string
@@ -100,6 +104,10 @@ const RESOURCE_BLOCK_BYTES = 16 * 1024
 const deviceFilters = [{ usbVendorId: 0x303a, usbProductId: 0x1001 }]
 const SIFLI_WEB_FLASHER_URL = 'https://wiki.sifli.com/tools/sftool/index.html'
 const SIFLI_MODEL_ID = 'mindreset-sf32lb57-epd-gyd7n6'
+const SIFLI_USB_VENDOR_ID = 0x1a86
+const SIFLI_BAUD_RATE = 1_000_000
+const SIFLI_RESET_PULSE_MS = 100
+const SIFLI_RESET_SETTLE_MS = 750
 const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   id: SIFLI_MODEL_ID,
   display_name: '墨云芯 · SF32LB57',
@@ -532,7 +540,7 @@ async function loadSifliFlasher() {
     sifliFlasherLoad = (async () => {
       const moduleUrl = docsAssetUrl('flash/vendor/sifli-web-flasher.js')
       const module = await import(/* @vite-ignore */ moduleUrl) as SifliWebFlasherModule
-      await module.initFlasher(docsAssetUrl('flash/vendor/sifli-sftool.wasm'))
+      await module.initFlasher({ module_or_path: docsAssetUrl('flash/vendor/sifli-sftool.wasm') })
       sifliFlasherModule = module
       sifliFlasherReady.value = true
     })()
@@ -574,11 +582,11 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
   if (!packageManifest) throw new Error('网页完整刷机要求工厂清单 sftool_param.json；此 ZIP 可能是保留数据升级包。')
 
   const parsed = flasher.parseManifest(packageManifest.name, strFromU8(packageManifest.data))
-  if (parsed.options?.chip && parsed.options.chip.toUpperCase() !== 'SF32LB57') {
-    throw new Error(`ZIP 目标芯片是 ${parsed.options.chip}，与 SF32LB57 不匹配。`)
+  if (parsed.options?.chip?.toUpperCase() !== 'SF32LB57') {
+    throw new Error(`ZIP 工厂清单必须声明目标芯片 SF32LB57；当前为 ${parsed.options?.chip ?? '未声明'}。`)
   }
-  if (parsed.options?.memory && parsed.options.memory.toLowerCase() !== 'nor') {
-    throw new Error(`ZIP Flash 类型是 ${parsed.options.memory}，墨云芯要求 NOR。`)
+  if (parsed.options?.memory?.toLowerCase() !== 'nor') {
+    throw new Error(`ZIP 工厂清单必须声明 NOR Flash；当前为 ${parsed.options?.memory ?? '未声明'}。`)
   }
   if (!Array.isArray(parsed.entries) || parsed.entries.length < 1 || parsed.entries.length > 256) {
     throw new Error('刷机 ZIP 中的分区清单无效。')
@@ -607,6 +615,31 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
   return images
 }
 
+function waitForSifliReset(milliseconds: number) {
+  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds))
+}
+
+async function resetSifliDevice(connection: SifliSerialConnection) {
+  let rtsAsserted = false
+  try {
+    // Release BOOT first, then pulse RTS# to power-cycle/reset the LB57 board.
+    await connection.setDtr(false)
+    await connection.setRts(false)
+    await waitForSifliReset(50)
+    await connection.setRts(true)
+    rtsAsserted = true
+    await waitForSifliReset(SIFLI_RESET_PULSE_MS)
+    await connection.setRts(false)
+    rtsAsserted = false
+    await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
+  } catch (error) {
+    if (rtsAsserted) {
+      try { await connection.setRts(false) } catch { /* keep the original reset error */ }
+    }
+    throw error
+  }
+}
+
 async function startSifliFlashing() {
   const flasher = sifliFlasherModule
   const packageAsset = manifest.value?.webFlashPackage
@@ -621,7 +654,7 @@ async function startSifliFlashing() {
   let portPromise: Promise<void>
   try {
     // Web Serial requires requestPort() to run directly from this button gesture.
-    portPromise = connection.requestAndOpen(1_000_000)
+    portPromise = connection.requestAndOpen(SIFLI_BAUD_RATE, [{ usbVendorId: SIFLI_USB_VENDOR_ID }])
   } catch (error) {
     flashState.value = 'sifli_error'
     errorMessage.value = error instanceof Error ? error.message : '无法打开串口选择器。'
@@ -666,12 +699,13 @@ async function startSifliFlashing() {
       percent: percentElement,
       log: logElement,
     }, 'SF32LB57', true)
-    statusElement.textContent = '固件刷写完成，正在发送串口复位命令…'
+    statusElement.textContent = '整片 NOR 已擦除并写入全部工厂分区，正在释放 BOOT 并通过 RTS 复位…'
     try {
-      await connection.write(new TextEncoder().encode('\r\nreboot\r\n'))
-      statusElement.textContent = '固件刷写完成，已通过串口发送 reboot 复位命令。'
-    } catch {
-      statusElement.textContent = '固件已刷写完成，但复位命令发送失败。请断开 USB 后重新上电。'
+      await resetSifliDevice(connection)
+      statusElement.textContent = '完整刷写完成，已释放 DTR 并发送 RTS 硬复位信号。'
+    } catch (error) {
+      statusElement.textContent = '完整固件已写入并校验，但 CH343 硬复位信号未能完整发送。'
+      errorMessage.value = `固件已完整写入，但自动复位失败：${error instanceof Error ? error.message : '串口控制线操作失败'}。请检查 CH343 驱动与 RTS/DTR 接线，再手动复位或重新上电。`
     }
     flashState.value = 'sifli_complete'
   } catch (error) {
@@ -1187,7 +1221,7 @@ async function startResourceImport() {
           <span ref="sifliPercentElement" class="step-percent">0%</span>
         </div>
         <pre ref="sifliLogElement" class="sifli-log" aria-live="polite" />
-        <p v-if="flashState === 'sifli_error'" class="connection-error" role="alert">{{ errorMessage }}</p>
+        <p v-if="flashState === 'sifli_error' || (flashState === 'sifli_complete' && errorMessage)" class="connection-error" role="alert">{{ errorMessage }}</p>
         <VPButton v-if="flashState !== 'sifli_flashing'" text="返回设备选择" theme="alt" @click="returnToSelection" />
       </div>
       <div v-else-if="flashState === 'flashing' || flashState === 'complete' || flashState === 'error'" class="flash-progress">
@@ -1258,13 +1292,18 @@ async function startResourceImport() {
         </p>
         <template v-if="isSifliModel">
           <p>
-            墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 USB 连接设备。
-            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部固件分区并通过串口复位。
+            墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。
+            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部工厂分区；完成后释放 DTR 并脉冲 RTS# 硬复位。
             此操作会清除设备内的用户数据、设置和蓝牙配对信息。
           </p>
+          <div class="sifli-flash-mode" aria-label="墨云芯烧录方式">
+            <span class="device-meta-label">烧录方式</span>
+            <strong>完整重刷 · 整片擦除</strong>
+            <span>固定写入工厂清单中的全部镜像，包含启动引导与分区表。</span>
+          </div>
           <div class="sifli-actions">
             <VPButton
-              :text="sifliFlasherLoading ? '正在准备刷写器…' : isBusy ? '正在完整刷写…' : '连接设备并完整刷写'"
+              :text="sifliFlasherLoading ? '正在准备刷写器…' : isBusy ? '正在完整重刷…' : '连接 CH343 并完整重刷'"
               size="big"
               :disabled="isBusy || manifestLoading || !canSifliFlash"
               @click="startSifliFlashing"
@@ -1400,6 +1439,24 @@ async function startResourceImport() {
 .sifli-actions {
   display: grid;
   gap: 0.625rem;
+}
+
+.sifli-flash-mode {
+  display: grid;
+  gap: 0.35rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: var(--vp-c-bg-soft);
+}
+
+.sifli-flash-mode strong {
+  color: var(--vp-c-text-1);
+}
+
+.sifli-flash-mode span:last-child {
+  color: var(--vp-c-text-2);
+  font-size: 0.9rem;
 }
 
 .sifli-link {
