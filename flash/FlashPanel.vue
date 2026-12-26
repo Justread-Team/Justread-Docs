@@ -133,6 +133,7 @@ const TEMPORARY_SIFLI_RELEASE = {
     sha256: 'e375f0a479b2f90ae4f86696bcd49113bf17e6436ea627fc46a4cb9e0190f76b',
   },
 }
+const CH343_WINDOWS_DRIVER_URL = "https://justreadpan.smn.icu/p/guest/drivers/CH34x_Install_Windows_v3_4.zip?sign=LA1msnJS4e0_sxKs4WxNGjlITxIlLIyU-7K_2RrjpMU=:0"
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
 
 const selectedDevice = ref<SerialPortHandle | null>(null)
@@ -1275,6 +1276,13 @@ async function startResourceImport() {
               :download="`${selectedModel.id}-${manifest.version}-ota.zip`"
             >
               下载 OTA 更新包 · {{ manifest.version }}
+            </a>
+            <a
+              class="sifli-link"
+              :href="CH343_WINDOWS_DRIVER_URL"
+              download="CH34x_Install_Windows_v3_4.zip"
+            >
+              下载 CH343 / CH34x Windows USB 串口驱动
             </a>
           </div>
           <p v-if="sifliFlasherLoading" role="status">正在准备 SiFli 刷写组件…</p>
