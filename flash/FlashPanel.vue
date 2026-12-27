@@ -128,18 +128,18 @@ const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   },
 }
 const TEMPORARY_SIFLI_RELEASE = {
-  version: "0.1.12",
+  version: "0.1.13",
   otaPackage: {
     label: '墨云芯 OTA 更新包',
-    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.12/ota-package.zip?sign=FMQLr1hjqsyR7zXWMFOLfq0u7GaarGrVF764aA2t6-M=:0",
-    bytes: 8_414_262,
-    sha256: '1879480926084831ae008bda6666c5376991af978655dbf7812f967becec3b84',
+    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.13/ota-package.zip?sign=A9xtqc9U1YrvFfgyM3RhLE1l_q9SQODKbJ3PbWktfiE=:0",
+    bytes: 8414543,
+    sha256: '5e9c23e18e8aade4508ab401d3695e4b7b4047a16080a6103e887abccf92279c',
   },
   webFlashPackage: {
     label: '墨云芯 SiFli 网页刷机 ZIP',
-    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.12/firmware.zip?sign=iGQNFP8AiGeDcazbOqkkQpnREd4aEMJiyHsEfliMsx4=:0",
-    bytes: 8_502_775,
-    sha256: 'e375f0a479b2f90ae4f86696bcd49113bf17e6436ea627fc46a4cb9e0190f76b',
+    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.13/firmware.zip?sign=jj0nsDUh96ixgc9L_5au7FInNyKG7pIDD-x-r54Nu5M=:0",
+    bytes: 8503098,
+    sha256: 'f938ad635ff48f9c20902bf734347cbff8b3e1fa59e7ec80b8eb51bbef2be01f',
   },
 }
 const CH343_WINDOWS_DRIVER_URL = "https://justreadpan.smn.icu/p/guest/drivers/CH34x_Install_Windows_v3_4.zip?sign=LA1msnJS4e0_sxKs4WxNGjlITxIlLIyU-7K_2RrjpMU=:0"
