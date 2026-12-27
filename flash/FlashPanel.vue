@@ -521,9 +521,6 @@ function handleDownloadError(message: string) {
         </FlashNotice>
 
         <template v-if="isSifliModel">
-          <FlashNotice kind="warning" title="完整刷机会清空设备数据">
-            完整刷机将擦除整片 NOR Flash，并写入工厂清单中的全部镜像；设备内的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，刷机期间不要断开设备。
-          </FlashNotice>
           <div class="flash-actions">
             <VPButton
               :text="connectionLabel"
