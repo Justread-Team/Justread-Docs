@@ -122,11 +122,70 @@ const TEMPORARY_SIFLI_MODEL: DeviceModel = {
 const CH343_WINDOWS_DRIVER_URL = "https://justreadpan.smn.icu/p/guest/drivers/CH34x_Install_Windows_v3_4.zip?sign=LA1msnJS4e0_sxKs4WxNGjlITxIlLIyU-7K_2RrjpMU=:0"
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
 
+class FlashDiagnosticError extends Error {
+  constructor(message: string, readonly details: string) {
+    super(message)
+    this.name = 'FlashDiagnosticError'
+  }
+}
+
+function diagnosticUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return value.split(/[?#]/, 1)[0]
+  }
+}
+
+function errorDescription(error: unknown) {
+  if (error instanceof Error) return `${error.name}: ${error.message}`
+  return `未知错误：${String(error)}`
+}
+
+function diagnosticDetails(error: unknown, phase: string) {
+  const details = error instanceof FlashDiagnosticError
+    ? error.details
+    : `错误：${errorDescription(error)}`
+  return `阶段：${phase}\n${details.replace(/([?&](?:sign|token|authorization)=)[^&\s]+/gi, '$1[已隐藏]')}`
+}
+
+async function fetchWithDiagnostics(label: string, url: string, init?: RequestInit) {
+  try {
+    return await fetch(url, init)
+  } catch (error) {
+    const cause = errorDescription(error)
+    throw new FlashDiagnosticError(
+      `${label}请求失败。请检查网络连接和服务器跨域响应。`,
+      `请求地址：${diagnosticUrl(url)}\n浏览器错误：${cause}\n跨域检查：此下载需要服务器返回 Access-Control-Allow-Origin: *；网络中断、浏览器拦截或 CDN 缺少该响应头都会导致此错误。`,
+    )
+  }
+}
+
+function httpResponseError(label: string, url: string, response: Response) {
+  return new FlashDiagnosticError(
+    `${label}失败（HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}）。`,
+    `请求地址：${diagnosticUrl(url)}\nHTTP 状态：${response.status} ${response.statusText || ''}`.trim(),
+  )
+}
+
+async function jsonWithDiagnostics(label: string, url: string, response: Response) {
+  try {
+    return await response.json() as unknown
+  } catch (error) {
+    throw new FlashDiagnosticError(
+      `${label}不是有效的 JSON 数据。`,
+      `请求地址：${diagnosticUrl(url)}\nHTTP 状态：${response.status}\n解析错误：${errorDescription(error)}`,
+    )
+  }
+}
+
 const selectedDevice = ref<SerialPortHandle | null>(null)
 const models = ref<DeviceModel[]>([])
 const selectedModelId = ref('')
 const selectedChannel = ref<FirmwareChannel>('stable')
 const errorMessage = ref('')
+const errorDetails = ref('')
 const connecting = ref(false)
 const isBusy = ref(false)
 const flashState = ref<FlashState>('start')
@@ -139,6 +198,7 @@ const confirmDialog = ref<HTMLDialogElement | null>(null)
 const manifest = ref<FirmwareManifest | null>(null)
 const manifestLoading = ref(true)
 const manifestError = ref('')
+const manifestErrorDetails = ref('')
 const resourceProgress = ref(0)
 const resourceStatus = ref('')
 const resourceError = ref('')
@@ -146,6 +206,7 @@ const resourceResult = ref<'installed' | 'already' | 'not-needed' | ''>('')
 const sifliFlasherReady = ref(false)
 const sifliFlasherLoading = ref(false)
 const sifliFlasherError = ref('')
+const sifliFlasherErrorDetails = ref('')
 const sifliStatusElement = ref<HTMLElement | null>(null)
 const sifliProgressElement = ref<HTMLProgressElement | null>(null)
 const sifliPercentElement = ref<HTMLElement | null>(null)
@@ -199,9 +260,10 @@ function sifliOpenListApiUrl(path: string) {
 }
 
 async function resolveSifliOpenListUrl(path: string) {
-  const response = await fetch(sifliOpenListApiUrl(path), { cache: 'no-store' })
-  if (!response.ok) throw new Error(`justreadpan 下载链接解析失败（HTTP ${response.status}）。`)
-  const value: unknown = await response.json()
+  const apiUrl = sifliOpenListApiUrl(path)
+  const response = await fetchWithDiagnostics('justreadpan 文件信息接口', apiUrl, { cache: 'no-store' })
+  if (!response.ok) throw httpResponseError('justreadpan 下载链接解析', apiUrl, response)
+  const value = await jsonWithDiagnostics('justreadpan 文件信息响应', apiUrl, response)
   const data = value && typeof value === 'object' ? (value as { data?: unknown }).data : null
   const rawUrl = data && typeof data === 'object' ? (data as { raw_url?: unknown }).raw_url : null
   if (typeof rawUrl !== 'string') throw new Error('justreadpan 没有返回墨云芯文件下载链接。')
@@ -210,6 +272,8 @@ async function resolveSifliOpenListUrl(path: string) {
   if (url.origin !== SIFLI_RELEASES_ORIGIN || !url.pathname.startsWith('/p/guest/') || !url.searchParams.has('sign')) {
     throw new Error('justreadpan 返回的墨云芯文件下载链接不安全。')
   }
+  // /p/ responses from the CDN omit CORS headers; OpenList's /d/ route preserves its configured wildcard CORS header.
+  url.pathname = url.pathname.replace(/^\/p\//, '/d/')
   return url.toString()
 }
 
@@ -324,6 +388,7 @@ function validWebFlashManifest(value: unknown, model: DeviceModel): value is Web
 async function loadModels() {
   manifestLoading.value = true
   manifestError.value = ''
+  manifestErrorDetails.value = ''
   manifest.value = null
   try {
     const response = await fetch(`${CLOUD_ORIGIN}${DOWNLOADS_PATH}models.json`, { cache: 'no-store' })
@@ -342,8 +407,9 @@ async function loadModels() {
     models.value = availableModels
     if (!availableModels.some((model) => model.id === selectedModelId.value)) selectedModelId.value = availableModels[0].id
     await loadManifest()
-  } catch {
+  } catch (error) {
     manifestError.value = 'Cloud 型号清单不可用，当前显示临时支持的墨云芯版本。'
+    manifestErrorDetails.value = diagnosticDetails(error, '读取 Cloud 设备型号清单')
     models.value = [TEMPORARY_SIFLI_MODEL]
     selectedModelId.value = SIFLI_MODEL_ID
     manifest.value = null
@@ -358,6 +424,7 @@ async function loadManifest() {
   const model = selectedModel.value
   manifestLoading.value = true
   manifestError.value = ''
+  manifestErrorDetails.value = ''
   manifest.value = null
   if (!model) {
     manifestLoading.value = false
@@ -464,6 +531,7 @@ async function loadManifest() {
   } catch (error) {
     if (request === manifestRequest) {
       manifestError.value = error instanceof Error ? error.message : '刷机信息加载失败，请稍后刷新重试。'
+      manifestErrorDetails.value = diagnosticDetails(error, '加载设备发布信息')
     }
   } finally {
     if (request === manifestRequest) manifestLoading.value = false
@@ -474,13 +542,11 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
   try {
     const releasePath = `${SIFLI_RELEASES_ROOT}/${channel}/release.json`
     const releaseUrl = await resolveSifliOpenListUrl(releasePath)
-    const response = await fetch(releaseUrl, { cache: 'no-store' })
+    const response = await fetchWithDiagnostics('墨云芯发布清单', releaseUrl, { cache: 'no-store' })
     if (!response.ok) {
-      throw new Error(channel === 'canary'
-        ? `justreadpan 暂无可用的墨云芯 Canary 发布（HTTP ${response.status}）。`
-        : `justreadpan 暂无可用的墨云芯正式版发布（HTTP ${response.status}）。`)
+      throw httpResponseError(channel === 'canary' ? '读取墨云芯 Canary 发布清单' : '读取墨云芯正式版发布清单', releaseUrl, response)
     }
-    const value: unknown = await response.json()
+    const value = await jsonWithDiagnostics('墨云芯发布清单', releaseUrl, response)
     if (!value || typeof value !== 'object') throw new Error('墨云芯发布清单格式无效。')
     const release = value as {
       model_id?: unknown
@@ -527,6 +593,7 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
     if (request === manifestRequest) {
       manifest.value = null
       manifestError.value = error instanceof Error ? error.message : '墨云芯发布清单读取失败。'
+      manifestErrorDetails.value = diagnosticDetails(error, '读取墨云芯发布清单')
     }
   } finally {
     if (request === manifestRequest) manifestLoading.value = false
@@ -546,6 +613,7 @@ async function loadSifliFlasher() {
   if (!sifliFlasherLoad) {
     sifliFlasherLoading.value = true
     sifliFlasherError.value = ''
+    sifliFlasherErrorDetails.value = ''
     sifliFlasherLoad = (async () => {
       const moduleUrl = docsAssetUrl('flash/vendor/sifli-web-flasher.js')
       const module = await import(/* @vite-ignore */ moduleUrl) as SifliWebFlasherModule
@@ -561,6 +629,7 @@ async function loadSifliFlasher() {
     sifliFlasherError.value = error instanceof Error
       ? `SiFli 刷写组件加载失败：${error.message}`
       : 'SiFli 刷写组件加载失败，请刷新页面后重试。'
+    sifliFlasherErrorDetails.value = diagnosticDetails(error, '加载 SiFli 网页刷写组件')
   } finally {
     sifliFlasherLoading.value = false
     sifliFlasherLoad = null
@@ -656,6 +725,7 @@ async function startSifliFlashing() {
   if (isBusy.value || !flasher || !factoryFlashPackage) return
   if (!window.isSecureContext || !flasher.SerialConnection.supported()) {
     errorMessage.value = '请使用 HTTPS 下桌面版 Chrome 或 Edge。'
+    errorDetails.value = diagnosticDetails(new Error('secure context or Web Serial API unavailable'), '检查浏览器刷机能力')
     flashState.value = 'sifli_error'
     return
   }
@@ -668,12 +738,14 @@ async function startSifliFlashing() {
   } catch (error) {
     flashState.value = 'sifli_error'
     errorMessage.value = error instanceof Error ? error.message : '无法打开串口选择器。'
+    errorDetails.value = diagnosticDetails(error, '打开 USB 串口选择器')
     return
   }
 
   isBusy.value = true
   flashState.value = 'sifli_flashing'
   errorMessage.value = ''
+  errorDetails.value = ''
   pendingFirmwareName.value = `墨云芯 · JustRead ${manifest.value?.version ?? ''}`
   activeSifliConnection = connection
   try {
@@ -728,6 +800,7 @@ async function startSifliFlashing() {
         const hardwareResetMessage = hardwareResetError instanceof Error ? hardwareResetError.message : 'RTS/DTR 控制线操作失败'
         statusElement.textContent = '完整固件已写入并校验，但软件复位与 RTS 硬复位都未确认。'
         errorMessage.value = `固件已完整写入；SFTool 复位失败：${softResetMessage}；CH343 RTS 复位失败：${hardwareResetMessage}。请保持设备连接并手动复位或重新上电。`
+        errorDetails.value = diagnosticDetails(new Error(`${softResetMessage}; ${hardwareResetMessage}`), '软件复位和 CH343 RTS 硬复位')
         logElement.textContent += `RTS 硬复位失败：${hardwareResetMessage}\n`
       }
     }
@@ -737,9 +810,11 @@ async function startSifliFlashing() {
     if (canceledPortPicker) {
       flashState.value = 'start'
       errorMessage.value = ''
+      errorDetails.value = ''
     } else {
       flashState.value = 'sifli_error'
       errorMessage.value = error instanceof Error ? error.message : '刷写失败，请检查串口连接后重试。'
+      errorDetails.value = diagnosticDetails(error, sifliStatusElement.value?.textContent || '刷写过程')
     }
   } finally {
     try { await connection.close() } catch { /* device may disconnect after flashing */ }
@@ -763,6 +838,7 @@ function changeModel(event: Event) {
   selectedDevice.value = null
   flashState.value = 'start'
   errorMessage.value = ''
+  errorDetails.value = ''
   void loadManifest()
   if (models.value.find((model) => model.id === nextModelId)?.programmer === 'sifli-sftool') void loadSifliFlasher()
 }
@@ -775,6 +851,7 @@ function changeChannel(event: Event) {
   selectedDevice.value = null
   flashState.value = 'start'
   errorMessage.value = ''
+  errorDetails.value = ''
   void loadManifest()
 }
 
@@ -785,6 +862,7 @@ function getSerialApi() {
 async function connectDevice() {
   if (connecting.value || isBusy.value) return
   errorMessage.value = ''
+  errorDetails.value = ''
   if (isSifliModel.value) {
     errorMessage.value = '墨云芯请使用 SiFli Web Flasher；当前 ESP32 USB 刷写器不适用于 SF32LB57。'
     return
@@ -792,6 +870,7 @@ async function connectDevice() {
   const serial = getSerialApi()
   if (!window.isSecureContext || !serial) {
     errorMessage.value = '请使用 HTTPS 下的 Chrome 或 Edge。'
+    errorDetails.value = diagnosticDetails(new Error('secure context or Web Serial API unavailable'), '检查浏览器串口能力')
     return
   }
   connecting.value = true
@@ -806,6 +885,7 @@ async function connectDevice() {
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
       errorMessage.value = error instanceof Error ? error.message : '无法选择设备，请检查 USB 连接后重试。'
+      errorDetails.value = diagnosticDetails(error, '连接并识别 USB 设备')
     }
   } finally {
     connecting.value = false
@@ -823,12 +903,31 @@ function md5(data: Uint8Array) {
 }
 
 async function fetchVerifiedAsset(asset: FirmwareAsset, label: string) {
-  const response = await fetch(asset.url, { cache: 'no-store' })
-  if (!response.ok) throw new Error(label + '下载失败。')
-  const data = new Uint8Array(await response.arrayBuffer())
-  if (data.byteLength !== asset.bytes) throw new Error(label + '文件大小校验失败。')
-  if (asset.sha256?.trim() && await sha256(data) !== asset.sha256.trim().toLowerCase()) {
-    throw new Error(label + ' SHA-256 校验失败。')
+  const response = await fetchWithDiagnostics(label, asset.url, { cache: 'no-store' })
+  if (!response.ok) throw httpResponseError(label, asset.url, response)
+  let data: Uint8Array
+  try {
+    data = new Uint8Array(await response.arrayBuffer())
+  } catch (error) {
+    throw new FlashDiagnosticError(
+      `${label}下载中断。`,
+      `下载地址：${diagnosticUrl(asset.url)}\n浏览器错误：${errorDescription(error)}\n已接收：${response.headers.get('Content-Length') ?? '未知'} 字节（服务器响应头）`,
+    )
+  }
+  if (data.byteLength !== asset.bytes) {
+    throw new FlashDiagnosticError(
+      `${label}文件大小校验失败。`,
+      `下载地址：${diagnosticUrl(asset.url)}\n清单大小：${asset.bytes} 字节\n实际大小：${data.byteLength} 字节`,
+    )
+  }
+  if (asset.sha256?.trim()) {
+    const actualSha256 = await sha256(data)
+    if (actualSha256 !== asset.sha256.trim().toLowerCase()) {
+      throw new FlashDiagnosticError(
+        `${label} SHA-256 校验失败。`,
+        `下载地址：${diagnosticUrl(asset.url)}\n清单 SHA-256：${asset.sha256.trim().toLowerCase()}\n实际 SHA-256：${actualSha256}`,
+      )
+    }
   }
   return data
 }
@@ -861,6 +960,7 @@ async function startFlashing() {
     if (!(await confirmPartitionFlash())) return
     flashState.value = 'flashing'
     errorMessage.value = ''
+    errorDetails.value = ''
     activeStepIndex.value = 0
     progress.value = 0
     status.value = '下载并校验分区镜像…'
@@ -929,6 +1029,7 @@ async function startFlashing() {
     status.value = targetFirmwareName + '刷写完成。'
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '刷写失败，请保持 USB 连接并重试。'
+    errorDetails.value = diagnosticDetails(error, status.value || '网页刷写过程')
     flashState.value = 'error'
     status.value = ''
   } finally {
@@ -942,6 +1043,7 @@ async function startFlashing() {
 function returnToSelection() {
   if (isBusy.value) return
   errorMessage.value = ''
+  errorDetails.value = ''
   flashState.value = selectedDevice.value ? 'ready' : 'start'
   activeStepIndex.value = 0
   progress.value = 0
@@ -958,6 +1060,7 @@ function openResourceImport() {
   flashState.value = 'resources'
   resourceStatus.value = ''
   resourceError.value = ''
+  errorDetails.value = ''
   resourceProgress.value = 0
   resourceResult.value = ''
 }
@@ -1079,6 +1182,7 @@ async function startResourceImport() {
   if (!window.isSecureContext || !serial) {
     flashState.value = 'resource_error'
     resourceError.value = '请使用 HTTPS 下的 Chrome 或 Edge。'
+    errorDetails.value = diagnosticDetails(new Error('secure context or Web Serial API unavailable'), '检查浏览器串口能力')
     return
   }
 
@@ -1088,6 +1192,7 @@ async function startResourceImport() {
   flashState.value = 'resource_importing'
   resourceStatus.value = '连接设备…'
   resourceError.value = ''
+  errorDetails.value = ''
   resourceProgress.value = 0
   resourceResult.value = ''
 
@@ -1178,6 +1283,7 @@ async function startResourceImport() {
   } catch (error) {
     flashState.value = 'resource_error'
     resourceError.value = error instanceof Error ? error.message : '资源导入失败，请保持 USB 连接后重试。'
+    errorDetails.value = diagnosticDetails(error, resourceStatus.value || '首次启动资源导入')
   } finally {
     try { await lines?.stop() } catch { /* device may have reset */ }
     try { writer?.releaseLock() } catch { /* stream may have closed */ }
@@ -1219,6 +1325,10 @@ async function startResourceImport() {
           <div class="progress-value" :style="{ width: `${resourceProgress}%` }" />
         </div>
         <p v-if="resourceError" class="connection-error" role="alert">{{ resourceError }}</p>
+        <details v-if="errorDetails" class="flash-error-details">
+          <summary>查看诊断详情</summary>
+          <pre>{{ errorDetails }}</pre>
+        </details>
         <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
       </div>
       <div v-else-if="flashState === 'sifli_flashing' || flashState === 'sifli_complete' || flashState === 'sifli_error'" class="flash-progress">
@@ -1232,6 +1342,10 @@ async function startResourceImport() {
         </div>
         <pre ref="sifliLogElement" class="sifli-log" aria-live="polite" />
         <p v-if="flashState === 'sifli_error' || (flashState === 'sifli_complete' && errorMessage)" class="connection-error" role="alert">{{ errorMessage }}</p>
+        <details v-if="errorDetails" class="flash-error-details">
+          <summary>查看诊断详情</summary>
+          <pre>{{ errorDetails }}</pre>
+        </details>
         <VPButton v-if="flashState !== 'sifli_flashing'" text="返回设备选择" theme="alt" @click="returnToSelection" />
       </div>
       <div v-else-if="flashState === 'flashing' || flashState === 'complete' || flashState === 'error'" class="flash-progress">
@@ -1264,6 +1378,10 @@ async function startResourceImport() {
           </li>
         </ol>
         <p v-if="flashState === 'error'" class="connection-error" role="alert">{{ errorMessage }}</p>
+        <details v-if="errorDetails" class="flash-error-details">
+          <summary>查看诊断详情</summary>
+          <pre>{{ errorDetails }}</pre>
+        </details>
         <VPButton v-if="flashState === 'error'" text="返回设备选择" theme="alt" @click="returnToSelection" />
         <VPButton v-if="flashState === 'complete'" text="返回" theme="alt" @click="returnToSelection" />
       </div>
@@ -1336,6 +1454,10 @@ async function startResourceImport() {
           </div>
           <p v-if="sifliFlasherLoading" role="status">正在准备 SiFli 刷写组件…</p>
           <p v-if="sifliFlasherError" class="connection-error" role="alert">{{ sifliFlasherError }}</p>
+          <details v-if="sifliFlasherErrorDetails" class="flash-error-details">
+            <summary>查看诊断详情</summary>
+            <pre>{{ sifliFlasherErrorDetails }}</pre>
+          </details>
           <VPButton v-if="sifliFlasherError" text="重试加载刷写器" theme="alt" :disabled="sifliFlasherLoading" @click="loadSifliFlasher" />
           <p v-if="manifest && !manifest.webFlashPackage" class="connection-error" role="status">
             已读取 {{ manifest.version }} 版本清单，但该版本没有可用于一键刷写的固件包。
@@ -1352,7 +1474,15 @@ async function startResourceImport() {
         </template>
         <p v-if="manifestLoading">正在从 Cloud 读取型号和资源清单…</p>
         <p v-if="manifestError" class="connection-error" role="alert">{{ manifestError }}</p>
+        <details v-if="manifestErrorDetails" class="flash-error-details">
+          <summary>查看诊断详情</summary>
+          <pre>{{ manifestErrorDetails }}</pre>
+        </details>
         <p v-if="errorMessage" class="connection-error" role="alert">{{ errorMessage }}</p>
+        <details v-if="errorDetails" class="flash-error-details">
+          <summary>查看诊断详情</summary>
+          <pre>{{ errorDetails }}</pre>
+        </details>
       </div>
     </section>
 
@@ -1645,6 +1775,32 @@ async function startResourceImport() {
   max-width: 28rem;
   margin: 0;
   color: var(--vp-c-danger-1);
+}
+
+.flash-error-details {
+  max-width: 42rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+}
+
+.flash-error-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--vp-c-brand-1);
+}
+
+.flash-error-details pre {
+  box-sizing: border-box;
+  max-height: 18rem;
+  overflow: auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .spinning {
