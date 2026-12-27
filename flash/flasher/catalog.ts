@@ -133,7 +133,7 @@ function validateChannel(value: unknown, platform: string, modelId: string): Cat
   if (value.default !== undefined && typeof value.default !== 'boolean') {
     throw new Error(`${modelId} 的通道 ${value.id} default 必须是布尔值。`)
   }
-  for (const field of ['release_manifest', 'web_flash_manifest', 'release'] as const) {
+  for (const field of ['release_manifest', 'web_flash_manifest', 'full_flash', 'release'] as const) {
     const fieldValue = value[field]
     if (fieldValue !== undefined && fieldValue !== null && typeof fieldValue !== 'string') {
       throw new Error(`${modelId} 的通道 ${value.id}.${field} 格式无效。`)
@@ -155,6 +155,14 @@ function validateChannel(value: unknown, platform: string, modelId: string): Cat
       channel.web_flash_manifest = value.web_flash_manifest
     } else {
       channel.web_flash_manifest = value.web_flash_manifest ?? null
+    }
+    if (value.full_flash !== undefined && value.full_flash !== null) {
+      if (!isCloudPath(value.full_flash)) {
+        throw new Error(`${modelId} 的通道 ${value.id} full_flash 无效。`)
+      }
+      channel.full_flash = value.full_flash
+    } else if (value.full_flash === null) {
+      channel.full_flash = null
     }
   } else if (platform === 'sifli') {
     if (!isSafeAbsolutePath(value.release)) {

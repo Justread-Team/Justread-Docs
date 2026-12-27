@@ -83,7 +83,7 @@ const selectedChannelLabel = computed(() => {
   const channel = selectedChannelDecl.value
   return channel?.label || channel?.id || '—'
 })
-const showChannelLabel = computed(() => availableChannels.value.length > 1)
+const showChannelSelect = computed(() => availableChannels.value.length > 1)
 const manifestVersion = computed(() => manifest.value?.version ?? '')
 const activeSteps = computed(() => activeAdapter.value?.capabilities.steps ?? [])
 const activeProgressSteps = computed(() => activeAdapter.value?.capabilities.progressSteps ?? [])
@@ -572,18 +572,19 @@ function handleDownloadError(message: string) {
               {{ device.display_name }}
             </option>
           </select>
-          <label v-if="showChannelLabel" class="field-label" for="firmware-channel">固件通道</label>
-          <select
-            id="firmware-channel"
-            :value="selectedChannelId"
-            :aria-label="showChannelLabel ? undefined : '固件通道'"
-            :disabled="isBusy || connecting || manifestLoading"
-            @change="changeChannel"
-          >
-            <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
-              {{ channel.label || channel.id }}
-            </option>
-          </select>
+          <template v-if="showChannelSelect">
+            <label class="field-label" for="firmware-channel">固件通道</label>
+            <select
+              id="firmware-channel"
+              :value="selectedChannelId"
+              :disabled="isBusy || connecting || manifestLoading"
+              @change="changeChannel"
+            >
+              <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
+                {{ channel.label || channel.id }}
+              </option>
+            </select>
+          </template>
         </div>
 
         <div class="selection-meta">

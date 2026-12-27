@@ -63,6 +63,16 @@ function parseAddress(value: number | string) {
   return typeof value === 'number' ? value : Number(value)
 }
 
+function filenameFromPath(path: string) {
+  const name = path.split('/').filter(Boolean).at(-1)
+  if (!name) return 'download'
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
+
 function flashCapacityBytes(value: string) {
   const match = /^(\d+)(?:MB|MiB)$/i.exec(value)
   return match ? Number(match[1]) * 1024 * 1024 : 0
@@ -199,13 +209,25 @@ export async function loadEsp32Release(model: CatalogModel, channel: CatalogChan
   }
 
   const downloadLinks: DownloadLink[] = []
-  if (systemFont) {
+  const startupUrl = systemFont?.url
+    ?? (model.resources?.startup ? cloudDownloadUrl(model.resources.startup) : null)
+  if (startupUrl) {
     downloadLinks.push({
       id: 'startup',
-      label: '下载启动资源',
-      url: systemFont.url,
-      filename: systemFont.filename ?? 'system.ttf',
+      label: '手动下载资源',
+      url: startupUrl,
+      filename: systemFont?.filename
+        ?? (model.resources?.startup ? filenameFromPath(model.resources.startup) : 'system.ttf'),
       description: '首次启动系统字体资源',
+    })
+  }
+  if (typeof channel.full_flash === 'string' && channel.full_flash.trim()) {
+    const fullFlashUrl = cloudDownloadUrl(channel.full_flash)
+    downloadLinks.push({
+      id: 'full-flash',
+      label: '下载完整刷机包',
+      url: fullFlashUrl,
+      filename: filenameFromPath(channel.full_flash),
     })
   }
   return {
@@ -578,7 +600,7 @@ export const esp32Adapter: PlatformAdapter = {
       connectBeforeFlash: true,
     },
     loadingText: (model) => `正在读取 ${model.display_name} 型号和资源清单…`,
-    downloadLinks: () => [],
+    downloadLinks: (release) => release.downloadLinks,
     notices: (_model, release, loading) => {
       if (loading || !release || release.kind !== 'esp32' || release.flash) return []
       return [{

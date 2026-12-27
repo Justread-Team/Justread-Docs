@@ -17,6 +17,7 @@ export type CatalogChannel = {
   default?: boolean
   release_manifest?: string
   web_flash_manifest?: string | null
+  full_flash?: string | null
   release?: string
 }
 export type CatalogMetaEntry = {

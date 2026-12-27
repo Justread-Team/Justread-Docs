@@ -26,6 +26,7 @@
 
 .flash-page > h1 {
   border: 0;
+  padding-inline: var(--flash-panel-padding);
 }
 
 .flash-panel {
@@ -49,7 +50,8 @@
     'meta'
     'actions';
   align-items: start;
-  gap: var(--flash-gap-lg);
+  row-gap: var(--flash-gap-lg);
+  column-gap: var(--flash-gap-lg);
 }
 
 @media (min-width: 800px) {
@@ -58,6 +60,8 @@
     grid-template-areas:
       'fields meta'
       'fields actions';
+    row-gap: var(--flash-gap-lg);
+    column-gap: 2rem;
   }
 }
 
@@ -474,6 +478,10 @@
 
 @media (max-width: 639px) {
   .flash-page {
+    padding-inline: 0;
+  }
+
+  .flash-page > h1 {
     padding-inline: 0;
   }
 
