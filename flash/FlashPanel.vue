@@ -145,7 +145,7 @@ async function initialize() {
     catalogWarningDetails.value = result.warningDetails ?? ''
   } catch (error) {
     models.value = [ESP32_FALLBACK_MODEL, SIFLI_MODEL]
-    catalogWarning.value = '无法读取在线设备清单，已使用内置配置。'
+    catalogWarning.value = '没能读取在线设备清单，先用内置配置。'
     catalogWarningDetails.value = diagnosticDetails(error, '读取 Cloud 设备型号清单')
   }
   if (!models.value.some((model) => model.id === selectedModelId.value)) {
@@ -172,7 +172,7 @@ async function loadManifest() {
     manifest.value = release
   } catch (error) {
     if (request !== manifestRequest) return
-    manifestError.value = '刷机信息加载失败，请检查网络连接后刷新重试。'
+    manifestError.value = '刷机信息没加载出来，可能是网络不稳定，请刷新页面再试一次。'
     const phase = model.programmer === 'sifli-sftool' ? '读取墨云芯 · X7 Pro 发布清单' : '加载设备发布信息'
     manifestErrorDetails.value = diagnosticDetails(error, phase)
   } finally {
