@@ -387,7 +387,7 @@ export const esp32Adapter: PlatformAdapter = {
       buttonLabel: '资源导入',
       title: '导入首次启动资源',
       completedTitle: '首次启动资源已就绪',
-      description: '首次启动需要系统字体等系统资源。请插入设备 SD 卡并通过 USB 连接设备；设备也支持通过 Wi-Fi OOBE 自动下载启动资源，无需在网页中通过串口导入。',
+      description: '首次启动需要系统字体等系统资源。请将 SD 卡插入设备并通过 USB 连接计算机；或在设备上通过 Wi-Fi 导入资源。若网络较差，也可以点击「手动下载资源」，将下载的资源保存到 SD 卡的 /.justread/system/fonts/ 目录，再插入设备启动。',
       startupLinkId: 'startup',
       linkLabel: '手动下载资源',
       actionLabel: '通过 USB 导入资源',
