@@ -19,9 +19,9 @@
   align-content: start;
   justify-items: stretch;
   padding: max(2rem, env(safe-area-inset-top))
-    max(1.5rem, env(safe-area-inset-right))
+    max(0px, env(safe-area-inset-right))
     max(2rem, env(safe-area-inset-bottom))
-    max(1.5rem, env(safe-area-inset-left));
+    max(0px, env(safe-area-inset-left));
 }
 
 .flash-page > h1 {
