@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { Circle, CircleCheck, LoaderCircle } from '@lucide/vue'
 import { VPButton } from 'vitepress/theme'
 import FlashConfirmDialog from './components/FlashConfirmDialog.vue'
-import FlashDiagnostics from './components/FlashDiagnostics.vue'
 import FlashNotice from './components/FlashNotice.vue'
 import FlashProgressBar from './components/FlashProgressBar.vue'
 import FlashSteps from './components/FlashSteps.vue'
@@ -506,19 +505,16 @@ function handleDownloadError(message: string) {
         class="flash-top-notices"
       >
         <template v-if="catalogError">
-          <FlashNotice kind="error">{{ catalogError }}</FlashNotice>
-          <FlashDiagnostics v-if="catalogErrorDetails" :details="catalogErrorDetails" />
+          <FlashNotice kind="error" :details="catalogErrorDetails">{{ catalogError }}</FlashNotice>
           <div class="flash-actions">
             <VPButton text="重试" theme="alt" :disabled="catalogLoading" @click="loadCatalog" />
           </div>
         </template>
         <template v-else-if="manifestError">
-          <FlashNotice kind="error">{{ manifestError }}</FlashNotice>
-          <FlashDiagnostics v-if="manifestErrorDetails" :details="manifestErrorDetails" />
+          <FlashNotice kind="error" :details="manifestErrorDetails">{{ manifestError }}</FlashNotice>
         </template>
         <template v-else-if="errorMessage">
-          <FlashNotice kind="error">{{ errorMessage }}</FlashNotice>
-          <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
+          <FlashNotice kind="error" :details="errorDetails">{{ errorMessage }}</FlashNotice>
         </template>
       </div>
 
@@ -559,9 +555,8 @@ function handleDownloadError(message: string) {
             :label="resourceImportCapability.progressLabel"
             :indented="false"
           />
-          <FlashNotice v-if="resourceError" kind="error">{{ resourceError }}</FlashNotice>
+          <FlashNotice v-if="resourceError" kind="error" :details="errorDetails">{{ resourceError }}</FlashNotice>
           <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-          <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
           <div class="flash-actions">
             <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
           </div>
@@ -584,8 +579,7 @@ function handleDownloadError(message: string) {
         />
         <pre v-if="log" class="flash-log" tabindex="0" aria-label="刷机日志">{{ log }}</pre>
         <FlashNotice v-if="warningMessage && flow === 'complete'" kind="warning">{{ warningMessage }}</FlashNotice>
-        <FlashNotice v-if="flow === 'error' && errorMessage" kind="error">{{ errorMessage }}</FlashNotice>
-        <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
+        <FlashNotice v-if="flow === 'error' && errorMessage" kind="error" :details="errorDetails">{{ errorMessage }}</FlashNotice>
         <div class="flash-actions">
           <VPButton v-if="flow === 'error' || flow === 'complete'" text="返回设备选择" theme="alt" @click="returnToSelection" />
         </div>
@@ -709,8 +703,7 @@ function handleDownloadError(message: string) {
               </FlashTextLink>
             </div>
             <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-            <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
-            <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
+            <FlashNotice v-if="prepareError" kind="error" :details="prepareErrorDetails">{{ prepareError }}</FlashNotice>
             <div v-if="prepareError" class="flash-actions">
               <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
             </div>

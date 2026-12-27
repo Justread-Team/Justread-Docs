@@ -7,7 +7,7 @@
 ## 1. 模块结构与数据流
 
 - `flash/FlashPanel.vue`：通用选择壳与双栏设备管理式布局。负责读取清单、左栏设备型号选择器与固定尺寸设备图、右栏固件版本/通道下拉与设备详情卡及操作区、顶部错误/重试、通用进度与资源导入视图；不包含按平台分支的业务判断。
-- `flash/components/`：通用 UI 组件（`FlashNotice`、`FlashSteps`、`FlashProgressBar`、`FlashTextLink`、`FlashConfirmDialog`、`FlashDiagnostics`）及 `flash-ui.css`。
+- `flash/components/`：通用 UI 组件（`FlashNotice`、`FlashSteps`、`FlashProgressBar`、`FlashTextLink`、`FlashConfirmDialog`）及 `flash-ui.css`。
 - `flash/flasher/`：
   - `catalog.ts`：读取并校验 `https://cdn.xmoa.smn.icu/downloads/catalog.json`（`cache: 'no-store'`），校验 `schema_version === 2`、`updated_at`、models/channels/platform、路径与 adapter 配置等；失败直接抛错，无内置回退。
   - `registry.ts`：`platform` 到适配器的注册表（`esp32` → `esp32Adapter`，`sifli` → `sifliAdapter`）；未知 `platform` 返回 `null`，页面显示不支持错误。
