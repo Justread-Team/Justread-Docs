@@ -524,9 +524,6 @@ function handleDownloadError(message: string) {
           <FlashNotice kind="warning" title="完整刷机会清空设备数据">
             完整刷机将擦除整片 NOR Flash，并写入工厂清单中的全部镜像；设备内的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，刷机期间不要断开设备。
           </FlashNotice>
-          <p class="flash-description">
-            墨云芯 · X7 Pro 使用 SF32LB57（NOR Flash，板型 sf32lb57-epd-gyd7n6）。请使用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。页面会从 justreadpan 动态读取当前通道发布清单，校验完整工厂固件 ZIP 后执行整片擦除、写入和复位；完成后由 SFTool 发送 burn_reset，未确认时通过 CH343 RTS 硬复位。
-          </p>
           <div class="flash-actions">
             <VPButton
               :text="connectionLabel"
@@ -546,9 +543,6 @@ function handleDownloadError(message: string) {
             >
               {{ link.label }}
             </FlashTextLink>
-            <p class="flash-hint">
-              启动资源由设备通过 Wi-Fi OOBE 自动下载，不要求在网页中通过串口导入；也可下载系统字体后手动拷贝到 SD 卡。
-            </p>
           </div>
           <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
           <p v-if="preparing" role="status">正在准备 SiFli 刷机组件…</p>
