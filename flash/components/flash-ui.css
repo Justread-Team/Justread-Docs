@@ -39,7 +39,26 @@
 
 .selection-form {
   display: grid;
+  gap: var(--flash-gap-md);
+}
+
+.flash-config-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--flash-gap-lg);
+  align-items: start;
+}
+
+@media (min-width: 720px) {
+  .flash-config-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.selection-fields {
+  display: grid;
   gap: var(--flash-gap-sm);
+  align-content: start;
 }
 
 .selection-form select {

@@ -482,37 +482,41 @@ function handleDownloadError(message: string) {
       </div>
 
       <div v-else class="selection-form">
-        <label class="field-label" for="device-model">设备型号</label>
-        <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
-          <option v-for="device in models" :key="device.id" :value="device.id">
-            {{ device.display_name }}
-          </option>
-        </select>
-        <label class="field-label" for="firmware-channel">固件通道</label>
-        <select id="firmware-channel" :value="selectedChannel" :disabled="isBusy || connecting || manifestLoading" @change="changeChannel">
-          <option value="stable">正式版 Stable</option>
-          <option value="canary">测试版 Canary</option>
-        </select>
+        <div class="flash-config-grid">
+          <div class="selection-fields">
+            <label class="field-label" for="device-model">设备型号</label>
+            <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
+              <option v-for="device in models" :key="device.id" :value="device.id">
+                {{ device.display_name }}
+              </option>
+            </select>
+            <label class="field-label" for="firmware-channel">固件通道</label>
+            <select id="firmware-channel" :value="selectedChannel" :disabled="isBusy || connecting || manifestLoading" @change="changeChannel">
+              <option value="stable">正式版 Stable</option>
+              <option value="canary">测试版 Canary</option>
+            </select>
+          </div>
 
-        <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
-          <div class="device-meta-row">
-            <span class="device-meta-label">设备型号</span>
-            <span class="device-meta-value">
-              <span>{{ selectedModel.display_name }}</span>
-              <code>{{ selectedModel.id }}</code>
-            </span>
-          </div>
-          <div v-if="isSifliModel" class="device-meta-row">
-            <span class="device-meta-label">技术标识</span>
-            <span class="device-meta-value"><code>SF32LB57 · sf32lb57-epd-gyd7n6</code></span>
-          </div>
-          <div class="device-meta-row">
-            <span class="device-meta-label">固件通道</span>
-            <span class="device-meta-value">{{ selectedChannel === 'stable' ? '正式版 Stable' : '测试版 Canary' }}</span>
-          </div>
-          <div class="device-meta-row">
-            <span class="device-meta-label">JustRead 版本</span>
-            <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
+          <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
+            <div class="device-meta-row">
+              <span class="device-meta-label">设备型号</span>
+              <span class="device-meta-value">
+                <span>{{ selectedModel.display_name }}</span>
+                <code>{{ selectedModel.id }}</code>
+              </span>
+            </div>
+            <div v-if="isSifliModel" class="device-meta-row">
+              <span class="device-meta-label">技术标识</span>
+              <span class="device-meta-value"><code>SF32LB57 · sf32lb57-epd-gyd7n6</code></span>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">固件通道</span>
+              <span class="device-meta-value">{{ selectedChannel === 'stable' ? '正式版 Stable' : '测试版 Canary' }}</span>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">JustRead 版本</span>
+              <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
+            </div>
           </div>
         </div>
 
