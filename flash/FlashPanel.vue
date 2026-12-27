@@ -620,7 +620,7 @@ function handleDownloadError(message: string) {
             width="220"
             height="280"
             viewBox="0 0 220 280"
-            preserveAspectRatio="xMidYMid slice"
+            preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label="设备示意图"
             xmlns="http://www.w3.org/2000/svg"

@@ -11,9 +11,9 @@
   --flash-log-max-height: min(18rem, 45vh);
   --flash-panel-padding: 2rem;
   --flash-panel-padding-mobile: 1.5rem;
-  --flash-controls-bg: color-mix(in srgb, var(--vp-c-bg-soft) 86%, var(--vp-c-text-1) 14%);
-  --flash-image-placeholder-bg: color-mix(in srgb, var(--vp-c-bg-soft) 78%, var(--vp-c-text-1) 22%);
-  --flash-image-placeholder-highlight: color-mix(in srgb, var(--vp-c-bg-soft) 64%, var(--vp-c-text-1) 36%);
+  --flash-controls-bg: #f9f9f9;
+  --flash-image-placeholder-bg: #ececef;
+  --flash-image-placeholder-highlight: #f4f4f6;
 
   box-sizing: border-box;
   display: grid;
@@ -25,6 +25,12 @@
     max(0px, env(safe-area-inset-right))
     max(2rem, env(safe-area-inset-bottom))
     max(0px, env(safe-area-inset-left));
+}
+
+.dark .flash-page {
+  --flash-controls-bg: color-mix(in srgb, var(--vp-c-bg) 92%, var(--vp-c-text-1) 8%);
+  --flash-image-placeholder-bg: color-mix(in srgb, var(--vp-c-bg) 84%, var(--vp-c-text-1) 16%);
+  --flash-image-placeholder-highlight: color-mix(in srgb, var(--vp-c-bg) 72%, var(--vp-c-text-1) 28%);
 }
 
 .flash-page > h1 {
@@ -80,7 +86,7 @@
   gap: var(--flash-gap-lg);
   padding: 1.25rem;
   border-radius: 1rem;
-  background: var(--flash-controls-bg);
+  background: var(--flash-controls-bg, #f9f9f9);
 }
 
 .selection-controls .field-label {
