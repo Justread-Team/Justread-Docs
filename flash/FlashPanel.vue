@@ -67,7 +67,7 @@ type BrowserSerialPort = SerialPortHandle & {
   setSignals?(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void>
 }
 type SerialApi = {
-  requestPort(options: { filters: Array<{ usbVendorId: number; usbProductId: number }> }): Promise<SerialPortHandle>
+  requestPort(options: { filters: Array<{ usbVendorId: number; usbProductId?: number }> }): Promise<SerialPortHandle>
 }
 type SifliPackageEntry = { name: string; data: Uint8Array }
 type SifliManifestEntry = { path: string; address: number }
@@ -78,8 +78,6 @@ type SifliSerialConnection = {
     filters?: Array<{ usbVendorId: number; usbProductId?: number }>,
   ): Promise<void>
   isOpen(): boolean
-  setDtr(asserted: boolean): Promise<void>
-  setRts(asserted: boolean): Promise<void>
   close(): Promise<void>
 }
 type SifliFlashImage = { file: File; data: Uint8Array; address: number }
@@ -89,7 +87,6 @@ type SifliWebFlasherModule = {
   parseManifest(name: string, text: string): { entries: SifliManifestEntry[]; options?: { chip?: string | null; memory?: string | null } | null }
   findImage(files: SifliPackageEntry[], manifestName: string, path: string): SifliPackageEntry | null
   normalizePath(path: string): string
-  softReset(connection: SifliSerialConnection, signal?: AbortSignal): Promise<void>
   flashImages(
     connection: SifliSerialConnection,
     images: SifliFlashImage[],
@@ -110,8 +107,9 @@ const SIFLI_RELEASES_ORIGIN = 'https://justreadpan.smn.icu'
 const SIFLI_RELEASES_ROOT = '/guest'
 const SIFLI_USB_VENDOR_ID = 0x1a86
 const SIFLI_BAUD_RATE = 1_000_000
-const SIFLI_RESET_PULSE_MS = 100
-const SIFLI_RESET_SETTLE_MS = 750
+const SIFLI_SYSTEM_FONT_PATH = `${SIFLI_RELEASES_ROOT}/stable/0.1.14/system.ttf`
+const SIFLI_SYSTEM_FONT_BYTES = 10_000_888
+const SIFLI_SYSTEM_FONT_SHA256 = 'fdb57214a4b40d51815d1bd6385cb600e3ac15216e82ad8670145c370b0ef0ed'
 const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   id: SIFLI_MODEL_ID,
   display_name: '墨云芯 · SF32LB57',
@@ -223,6 +221,7 @@ const status = ref('')
 const pendingFirmwareName = ref('')
 const confirmDetails = ref('')
 const confirmDialog = ref<HTMLDialogElement | null>(null)
+const sifliCompletionDialog = ref<HTMLDialogElement | null>(null)
 const manifest = ref<FirmwareManifest | null>(null)
 const manifestLoading = ref(true)
 const manifestError = ref('')
@@ -255,6 +254,11 @@ const firmwareName = computed(() => {
 })
 const canFlash = computed(() => Boolean(manifest.value?.flash?.files.length))
 const resourceCompletionText = computed(() => {
+  if (isSifliModel.value) {
+    if (resourceResult.value === 'already') return '墨云芯已检测到有效系统字体。请继续在设备屏幕完成首次启动，或返回固件选择。'
+    if (resourceResult.value === 'not-needed') return '设备当前不需要导入系统资源。'
+    return '系统字体已写入墨云芯 SD 卡并通过设备校验。请继续在设备屏幕完成首次启动。'
+  }
   if (resourceResult.value === 'already') return '设备已有有效系统字体，请继续在设备屏幕完成首次启动引导。'
   if (resourceResult.value === 'not-needed') return '设备当前不需要导入首次启动资源。'
   return '系统字体已写入设备 SD 卡。请在设备屏幕上选择登录或注册云账户，或暂不使用并进入书架。'
@@ -606,6 +610,13 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
         ? { label: 'SiFli 网页刷机 ZIP', url: await resolveSifliOpenListUrl(webFlashAsset.path),
             bytes: webFlashAsset.bytes, sha256: webFlashAsset.sha256 }
         : null
+    const systemFont: ResourceAsset = {
+      label: 'JustRead 系统字体',
+      url: await resolveSifliOpenListUrl(SIFLI_SYSTEM_FONT_PATH),
+      bytes: SIFLI_SYSTEM_FONT_BYTES,
+      sha256: SIFLI_SYSTEM_FONT_SHA256,
+      blockBytes: RESOURCE_BLOCK_BYTES,
+    }
     if (otaPackage === null || webFlashPackage === null) throw new Error('墨云芯固件包路径或校验信息无效。')
     if (request !== manifestRequest) return
     manifest.value = {
@@ -613,6 +624,7 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
       channel,
       version: release.version,
       flash: null,
+      resources: { systemFont },
       otaPackage,
       webFlashPackage,
     }
@@ -721,31 +733,6 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
   return images
 }
 
-function waitForSifliReset(milliseconds: number) {
-  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds))
-}
-
-async function resetSifliDevice(connection: SifliSerialConnection) {
-  let rtsAsserted = false
-  try {
-    // Release BOOT first, then pulse RTS# to power-cycle/reset the LB57 board.
-    await connection.setDtr(false)
-    await connection.setRts(false)
-    await waitForSifliReset(50)
-    await connection.setRts(true)
-    rtsAsserted = true
-    await waitForSifliReset(SIFLI_RESET_PULSE_MS)
-    await connection.setRts(false)
-    rtsAsserted = false
-    await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
-  } catch (error) {
-    if (rtsAsserted) {
-      try { await connection.setRts(false) } catch { /* keep the original reset error */ }
-    }
-    throw error
-  }
-}
-
 async function startSifliFlashing() {
   const flasher = sifliFlasherModule
   // Use the complete factory image ZIP only. OTA packages are for updates from a running OS.
@@ -809,30 +796,11 @@ async function startSifliFlashing() {
       percent: percentElement,
       log: logElement,
     }, 'SF32LB57', true)
-    statusElement.textContent = '整片 NOR 已擦除并写入全部工厂分区，正在发送 SiFli burn_reset…'
-    logElement.textContent += '\n发送 SFTool burn_reset 软件复位命令…\n'
-    try {
-      await flasher.softReset(connection)
-      await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
-      statusElement.textContent = '完整刷写完成，SFTool 已确认 burn_reset 复位命令。'
-      logElement.textContent += 'SFTool burn_reset 已确认，等待设备启动完成。\n'
-    } catch (softResetError) {
-      const softResetMessage = softResetError instanceof Error ? softResetError.message : '未收到 burn_reset 确认'
-      logElement.textContent += `软件复位无确认：${softResetMessage}\n改用 CH343 RTS 硬复位…\n`
-      statusElement.textContent = '软件复位未确认，正在释放 BOOT 并通过 CH343 RTS 硬复位…'
-      try {
-        await resetSifliDevice(connection)
-        statusElement.textContent = '完整刷写完成，已通过 CH343 RTS 发送硬复位信号。'
-        logElement.textContent += 'RTS 硬复位信号已发送，等待设备启动完成。\n'
-      } catch (hardwareResetError) {
-        const hardwareResetMessage = hardwareResetError instanceof Error ? hardwareResetError.message : 'RTS/DTR 控制线操作失败'
-        statusElement.textContent = '完整固件已写入并校验，但软件复位与 RTS 硬复位都未确认。'
-        errorMessage.value = `固件已完整写入；SFTool 复位失败：${softResetMessage}；CH343 RTS 复位失败：${hardwareResetMessage}。请保持设备连接并手动复位或重新上电。`
-        errorDetails.value = diagnosticDetails(new Error(`${softResetMessage}; ${hardwareResetMessage}`), '软件复位和 CH343 RTS 硬复位')
-        logElement.textContent += `RTS 硬复位失败：${hardwareResetMessage}\n`
-      }
-    }
+    statusElement.textContent = '完整工厂固件已写入并校验，等待手动开机。'
+    logElement.textContent += '\n完整刷写完成；页面未发送复位命令。请长按电源键 10 秒开机。\n'
     flashState.value = 'sifli_complete'
+    await nextTick()
+    sifliCompletionDialog.value?.showModal()
   } catch (error) {
     const canceledPortPicker = error instanceof DOMException && error.name === 'NotFoundError'
     if (canceledPortPicker) {
@@ -1209,6 +1177,14 @@ function wait(ms: number) {
 async function startResourceImport() {
   if (isBusy.value || !manifest.value) return
   const serial = getSerialApi()
+  const sifli = isSifliModel.value
+  const expectedFont = manifest.value.resources?.systemFont
+  if (!expectedFont) {
+    flashState.value = 'resource_error'
+    resourceError.value = '当前发布清单没有系统字体资源，无法开始 USB 导入。'
+    errorDetails.value = diagnosticDetails(new Error('systemFont is missing from the selected manifest'), '准备 USB 资源导入')
+    return
+  }
   if (!window.isSecureContext || !serial) {
     flashState.value = 'resource_error'
     resourceError.value = '请使用 HTTPS 下的 Chrome 或 Edge。'
@@ -1217,7 +1193,8 @@ async function startResourceImport() {
   }
 
   // requestPort must be called directly from this button gesture.
-  const portPromise = serial.requestPort({ filters: deviceFilters })
+  const filters = sifli ? [{ usbVendorId: SIFLI_USB_VENDOR_ID }] : deviceFilters
+  const portPromise = serial.requestPort({ filters })
   isBusy.value = true
   flashState.value = 'resource_importing'
   resourceStatus.value = '连接设备…'
@@ -1232,10 +1209,13 @@ async function startResourceImport() {
   try {
     port = await portPromise as BrowserSerialPort
     const info = (port as SerialPortHandle & { getInfo: () => { usbVendorId?: number; usbProductId?: number } }).getInfo()
-    if (info.usbVendorId !== 0x303a || info.usbProductId !== 0x1001) {
-      throw new Error('请选择通过 USB 连接的小纸 Pico。')
+    const expectedDevice = sifli
+      ? info.usbVendorId === SIFLI_USB_VENDOR_ID
+      : info.usbVendorId === 0x303a && info.usbProductId === 0x1001
+    if (!expectedDevice) {
+      throw new Error(sifli ? '请选择墨云芯 CH343 USB 串口。' : '请选择通过 USB 连接的小纸 Pico。')
     }
-    await port.open({ baudRate: 115200 })
+    await port.open({ baudRate: sifli ? SIFLI_BAUD_RATE : 115200 })
     await port.setSignals?.({ dataTerminalReady: false, requestToSend: false })
     if (!port.readable || !port.writable) throw new Error('设备串口不可读写。')
     lines = readSerialLines(port.readable)
@@ -1333,10 +1313,11 @@ async function startResourceImport() {
         v-if="flashState === 'resources' || flashState === 'resource_importing' || flashState === 'resource_complete' || flashState === 'resource_error'"
         class="selection-form"
       >
-        <p class="flash-status">{{ flashState === 'resource_complete' ? '首次启动资源已就绪' : '导入首次启动资源' }}</p>
+        <p class="flash-status">{{ flashState === 'resource_complete' ? (isSifliModel ? '墨云芯系统资源已就绪' : '首次启动资源已就绪') : (isSifliModel ? '导入墨云芯系统资源' : '导入首次启动资源') }}</p>
         <p v-if="flashState === 'resource_complete'">{{ resourceCompletionText }}</p>
         <template v-else>
-          <p>首次启动需要系统字体。请插入设备 SD 卡并通过 USB 连接设备。</p>
+          <p v-if="isSifliModel">请先插入 SD 卡并长按电源键 10 秒开机，等待 JustRead 启动后，通过 CH343 USB 串口导入系统字体。</p>
+          <p v-else>首次启动需要系统字体。请插入设备 SD 卡并通过 USB 连接设备。</p>
           <VPButton
             :text="isBusy ? '正在导入…' : '通过 USB 导入资源'"
             size="big"
@@ -1451,7 +1432,7 @@ async function startResourceImport() {
         <template v-if="isSifliModel">
           <p>
             墨云芯使用 SF32LB57（NOR Flash）。请用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。
-            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 完整工厂固件 ZIP，先擦除整片 NOR Flash，再写入全部工厂分区；完成后先发送 Sifli burn_reset，未收到确认时再释放 DTR 并脉冲 RTS# 硬复位。
+            页面会自动下载并校验 {{ manifest?.version ?? '当前版本' }} 完整工厂固件 ZIP，先擦除整片 NOR Flash，再写入并回读校验全部工厂分区；刷写完成后不会自动复位，请长按电源键 10 秒开机。
             此操作会清除设备内的用户数据、设置和蓝牙配对信息。
           </p>
           <div class="sifli-flash-mode" aria-label="墨云芯烧录方式">
@@ -1465,6 +1446,12 @@ async function startResourceImport() {
               size="big"
               :disabled="isBusy || manifestLoading || !canSifliFlash"
               @click="startSifliFlashing"
+            />
+            <VPButton
+              :text="isBusy ? '正在导入资源…' : '通过 USB 导入系统资源'"
+              theme="alt"
+              :disabled="isBusy || manifestLoading || !manifest?.resources?.systemFont"
+              @click="startResourceImport"
             />
             <a
               v-if="manifest?.otaPackage"
@@ -1528,6 +1515,17 @@ async function startResourceImport() {
       <div class="dialog-actions">
         <VPButton text="取消" theme="alt" @click="settleFlashConfirmation(false)" />
         <VPButton text="确定" @click="settleFlashConfirmation(true)" />
+      </div>
+    </dialog>
+    <dialog
+      ref="sifliCompletionDialog"
+      class="flash-confirm-dialog sifli-completion-dialog"
+      aria-labelledby="sifli-completion-title"
+    >
+      <h2 id="sifli-completion-title">完整刷写完成</h2>
+      <p class="flash-confirm-details">长按 10 秒电源键以开机。</p>
+      <div class="dialog-actions">
+        <VPButton text="知道了" @click="sifliCompletionDialog?.close()" />
       </div>
     </dialog>
   </main>
