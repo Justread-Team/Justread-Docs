@@ -38,56 +38,77 @@
   text-align: left;
 }
 
+.flash-layout .VPDocFooter {
+  display: none;
+}
+
 .selection-form {
   display: grid;
   gap: var(--flash-gap-md);
 }
 
-.selection-layout {
+.flash-selection {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas:
-    'fields'
-    'meta'
-    'actions';
-  align-items: start;
-  row-gap: var(--flash-gap-lg);
-  column-gap: var(--flash-gap-lg);
+  gap: var(--flash-gap-lg);
+  align-items: center;
 }
 
 @media (min-width: 800px) {
-  .selection-layout {
-    grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
-    grid-template-areas:
-      'fields meta'
-      'fields actions';
-    row-gap: var(--flash-gap-lg);
-    column-gap: 2rem;
+  .flash-selection {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 2rem;
+    align-items: center;
   }
 }
 
+.selection-controls,
 .selection-fields,
-.selection-meta,
+.selection-details,
 .selection-actions {
-  display: grid;
-  gap: var(--flash-gap-sm);
   min-width: 0;
 }
 
-.selection-fields {
-  grid-area: fields;
+.selection-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--flash-gap-lg);
 }
 
-.selection-meta {
-  grid-area: meta;
+.selection-fields {
+  display: grid;
+  gap: var(--flash-gap-md);
+}
+
+.selection-field {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+  min-height: 4.625rem;
+}
+
+.selection-field-static {
+  align-content: center;
+}
+
+.selection-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--flash-gap-md);
+  height: auto;
 }
 
 .selection-actions {
-  grid-area: actions;
-  align-content: start;
-  justify-items: stretch;
+  display: grid;
+  gap: var(--flash-gap-sm);
 }
 
-.selection-form select {
+.selection-actions .flash-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.selection-field select,
+.flash-readonly-field {
+  box-sizing: border-box;
   width: 100%;
   min-height: 2.75rem;
   border: 1px solid var(--vp-c-divider);
@@ -95,67 +116,180 @@
   padding: 0.25rem 0.75rem;
   background-color: var(--vp-c-bg-soft);
   color: var(--vp-c-text-1);
+  font: inherit;
+}
+
+.selection-field select {
   appearance: auto;
   -webkit-appearance: menulist;
 }
 
-.flash-page :where(button, a, select, summary):focus-visible {
-  outline: 2px solid var(--vp-c-brand-1);
-  outline-offset: 2px;
+.flash-readonly-field {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: default;
 }
 
-.field-label {
-  color: var(--vp-c-text-2);
-  font-weight: 600;
-}
-
-.device-meta {
-  display: grid;
-  gap: var(--flash-gap-sm);
-  padding: var(--flash-gap-md);
-  border-radius: var(--flash-radius-md);
+.selection-device-media {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 13.75rem;
+  max-width: 100%;
+  height: 17.5rem;
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 1rem;
   background: var(--vp-c-bg-soft);
 }
 
-.device-meta-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--flash-gap-sm);
-  font-size: var(--flash-font-sm);
+.selection-device-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
 }
 
-.device-meta-label {
-  flex: none;
-  color: var(--vp-c-text-2);
+.selection-device-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.device-meta-value {
+.device-details-header {
   display: grid;
-  justify-items: end;
-  gap: 0.125rem;
-  min-width: 0;
-  text-align: right;
+  gap: 0.375rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.flash-page .device-details-name {
+  margin: 0;
+  color: var(--vp-c-text-1);
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.flash-description {
+.flash-page .device-details-status {
   margin: 0;
   color: var(--vp-c-text-2);
+  font-size: var(--flash-font-sm);
+  line-height: 1.5;
+}
+
+.device-details-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 0.75rem;
+  margin-top: 0.125rem;
+  color: var(--vp-c-text-3);
+  font-size: var(--flash-font-xs);
+  line-height: 1.5;
+}
+
+.device-details-meta-item {
+  overflow-wrap: anywhere;
+}
+
+.flash-changelog {
+  display: grid;
+  gap: var(--flash-gap-sm);
+  padding: 1rem;
+  border-radius: var(--flash-radius-md);
+  background: var(--vp-c-bg-soft);
+  text-align: left;
+}
+
+.flash-page h2.flash-changelog-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  color: var(--vp-c-text-1);
+  font-size: var(--flash-font-sm);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.flash-changelog-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--vp-c-text-2);
+}
+
+.flash-changelog-body {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--vp-c-text-2);
+  font-size: var(--flash-font-sm);
   line-height: 1.65;
 }
 
-.flash-description code,
-.device-meta code {
+.flash-page .flash-changelog-line {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.flash-hint {
-  flex-basis: 100%;
+.flash-page .selection-static-channel {
+  margin: 0;
+  padding: 0.125rem 0;
+  color: var(--vp-c-text-2);
+  font-size: var(--flash-font-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.flash-page .selection-status {
   margin: 0;
   color: var(--vp-c-text-2);
-  font-size: var(--flash-font-xs);
-  line-height: 1.55;
+  font-size: var(--flash-font-sm);
+  line-height: 1.5;
+}
+
+.flash-page .device-guide-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  width: fit-content;
+  gap: 0.375rem;
+  color: var(--vp-c-text-2);
+  font-size: var(--flash-font-sm);
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration: none;
+  transition: color 0.25s;
+}
+
+.flash-page .device-guide-link:hover {
+  color: var(--vp-c-brand-1);
+  text-decoration: none;
+}
+
+.flash-page .device-guide-link:active {
+  color: var(--vp-c-brand-3);
+  text-decoration: none;
+}
+
+.flash-page .device-guide-link:focus-visible {
+  border-radius: 0.125rem;
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+  text-decoration: none;
+}
+
+.flash-page .device-guide-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
 }
 
 .flash-notice {
@@ -243,10 +377,9 @@
 }
 
 .flash-downloads {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 1rem;
+  display: grid;
+  justify-items: start;
+  gap: 0.375rem;
 }
 
 .flash-page .flash-text-link {
@@ -489,7 +622,8 @@
     padding: var(--flash-panel-padding-mobile) 0;
   }
 
-  .selection-form select {
+  .selection-field select,
+  .flash-readonly-field {
     min-height: 2.75rem;
   }
 

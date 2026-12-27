@@ -186,6 +186,22 @@ function validateChannel(value: unknown, platform: string, modelId: string): Cat
   return channel
 }
 
+function validateImage(value: unknown, modelId: string): string | undefined {
+  if (value === undefined) return undefined
+  if (!isNonEmptyString(value)) throw new Error(`${modelId} 的 image 格式无效。`)
+  const trimmed = value.trim()
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    throw new Error(`${modelId} 的 image 不是有效的 URL。`)
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new Error(`${modelId} 的 image 必须是无需认证的 HTTPS URL。`)
+  }
+  return trimmed
+}
+
 function validateModel(value: unknown): CatalogModel {
   if (!isRecord(value)) throw new Error('设备条目格式无效。')
   if (!isNonEmptyString(value.id) || !ID_PATTERN.test(value.id)) throw new Error('设备 id 无效。')
@@ -196,6 +212,7 @@ function validateModel(value: unknown): CatalogModel {
   }
   const aliases = validateAliases(value.aliases, modelId)
   const meta = validateMeta(value.meta)
+  const image = validateImage(value.image, modelId)
   if (!Array.isArray(value.channels) || !value.channels.length) {
     throw new Error(`${modelId} 缺少 channels 声明。`)
   }
@@ -226,6 +243,7 @@ function validateModel(value: unknown): CatalogModel {
     platform: value.platform as string,
     ...(aliases ? { aliases } : {}),
     ...(meta ? { meta } : {}),
+    ...(image ? { image } : {}),
     ...(adapterConfig ? { adapter_config: adapterConfig } : {}),
     channels,
     ...(resources ? { resources } : {}),

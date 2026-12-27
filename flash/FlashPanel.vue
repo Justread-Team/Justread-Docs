@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
-import { Circle, CircleCheck, LoaderCircle } from '@lucide/vue'
+import { BookOpen, Circle, CircleCheck, FileText, LoaderCircle } from '@lucide/vue'
 import { VPButton } from 'vitepress/theme'
 import FlashConfirmDialog from './components/FlashConfirmDialog.vue'
 import FlashDiagnostics from './components/FlashDiagnostics.vue'
@@ -23,6 +23,20 @@ import type {
   ResourceImportResult,
   SerialPortHandle,
 } from './flasher/types'
+
+const devicePlaceholderSvg = `
+  <text x="8" y="24" font-size="16" font-weight="700" fill="#30343b" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">JustRead</text>
+  <rect x="52" y="38" width="136" height="216" rx="20" fill="#e9edf2" stroke="#aeb6c0" stroke-width="3" />
+  <rect x="68" y="58" width="104" height="148" rx="7" fill="#f8f9fb" stroke="#c5ccd5" stroke-width="2" />
+  <rect x="82" y="78" width="48" height="5" rx="2.5" fill="#d3d8df" />
+  <rect x="82" y="95" width="76" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="107" width="68" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="119" width="74" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="131" width="52" height="4" rx="2" fill="#dde1e6" />
+  <rect x="188" y="86" width="5" height="24" rx="2.5" fill="#b3bbc5" />
+  <rect x="188" y="120" width="5" height="36" rx="2.5" fill="#b3bbc5" />
+  <circle cx="120" cy="230" r="9" fill="#d5dae0" stroke="#b3bbc5" stroke-width="2" />
+`
 
 type ViewState =
   | 'selection' | 'flashing' | 'complete' | 'error'
@@ -85,6 +99,18 @@ const selectedChannelLabel = computed(() => {
 })
 const showChannelSelect = computed(() => availableChannels.value.length > 1)
 const manifestVersion = computed(() => manifest.value?.version ?? '')
+const firmwareVersionText = computed(() => manifestVersion.value || (manifestLoading.value ? '读取中…' : '—'))
+const changelogLines = computed(() => {
+  const text = manifest.value?.changelog ?? ''
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+})
+const deviceConnectionStatus = computed(() => {
+  if (preparing.value) return '正在准备刷机组件…'
+  if (connecting.value) return '正在连接…'
+  if (isBusy.value) return '正在刷机…'
+  if (selectedDevice.value) return '已连接到设备'
+  return '未连接到设备'
+})
 const activeSteps = computed(() => activeAdapter.value?.capabilities.steps ?? [])
 const activeProgressSteps = computed(() => activeAdapter.value?.capabilities.progressSteps ?? [])
 const stepState = computed<'flashing' | 'complete' | 'error'>(() =>
@@ -564,91 +590,134 @@ function handleDownloadError(message: string) {
         </div>
       </div>
 
-      <div v-else-if="models.length" class="selection-form selection-layout">
-        <div class="selection-fields">
-          <label class="field-label" for="device-model">设备型号</label>
-          <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
-            <option v-for="device in models" :key="device.id" :value="device.id">
-              {{ device.display_name }}
-            </option>
-          </select>
-          <template v-if="showChannelSelect">
-            <label class="field-label" for="firmware-channel">固件通道</label>
-            <select
-              id="firmware-channel"
-              :value="selectedChannelId"
-              :disabled="isBusy || connecting || manifestLoading"
-              @change="changeChannel"
-            >
-              <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
-                {{ channel.label || channel.id }}
-              </option>
-            </select>
-          </template>
+      <div v-else-if="models.length" class="selection-form flash-selection">
+        <div class="selection-controls">
+          <div class="selection-fields">
+            <div class="selection-field">
+              <label class="field-label" for="device-model">设备型号</label>
+              <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
+                <option v-for="device in models" :key="device.id" :value="device.id">
+                  {{ device.display_name }}
+                </option>
+              </select>
+            </div>
+
+            <div class="selection-field" :class="{ 'selection-field-static': !showChannelSelect }">
+              <template v-if="showChannelSelect">
+                <label class="field-label" for="firmware-channel">固件通道</label>
+                <select
+                  id="firmware-channel"
+                  :value="selectedChannelId"
+                  :disabled="isBusy || connecting || manifestLoading"
+                  @change="changeChannel"
+                >
+                  <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
+                    {{ channel.label || channel.id }}
+                  </option>
+                </select>
+              </template>
+              <p v-else class="selection-static-channel">{{ selectedChannelLabel }}</p>
+            </div>
+
+            <div class="selection-field">
+              <label class="field-label" for="firmware-version">固件版本</label>
+              <input
+                id="firmware-version"
+                class="flash-readonly-field"
+                type="text"
+                readonly
+                :value="firmwareVersionText"
+                aria-readonly="true"
+              />
+            </div>
+          </div>
+
+          <div class="selection-device-media">
+            <img
+              v-if="selectedModel?.image"
+              :src="selectedModel.image"
+              :alt="selectedModel.display_name"
+              class="selection-device-image"
+            />
+            <svg
+              v-else
+              class="selection-device-svg"
+              viewBox="0 0 240 280"
+              role="img"
+              aria-label="设备示意图"
+              xmlns="http://www.w3.org/2000/svg"
+              v-html="devicePlaceholderSvg"
+            ></svg>
+          </div>
         </div>
 
-        <div class="selection-meta">
-          <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
-            <div class="device-meta-row">
-              <span class="device-meta-label">设备型号</span>
-              <span class="device-meta-value">{{ selectedModel.display_name }}</span>
-            </div>
-            <div v-for="entry in selectedModel.meta ?? []" :key="entry.label" class="device-meta-row">
-              <span class="device-meta-label">{{ entry.label }}</span>
-              <code class="device-meta-value">{{ entry.value }}</code>
-            </div>
-            <div class="device-meta-row">
-              <span class="device-meta-label">固件通道</span>
-              <span class="device-meta-value">{{ selectedChannelLabel }}</span>
-            </div>
-            <div class="device-meta-row">
-              <span class="device-meta-label">JustRead 版本</span>
-              <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
+        <div class="selection-details">
+          <div v-if="selectedModel" class="device-details-header">
+            <p class="device-details-name">{{ selectedModel.display_name }}</p>
+            <p class="device-details-status">{{ deviceConnectionStatus }}</p>
+            <div v-if="selectedModel.meta?.length" class="device-details-meta">
+              <span v-for="entry in selectedModel.meta" :key="entry.label" class="device-details-meta-item">
+                {{ entry.label }}：{{ entry.value }}
+              </span>
             </div>
           </div>
 
-          <FlashNotice v-for="(notice, index) in selectionNotices" :key="index" :kind="notice.kind" :title="notice.title">
-            {{ notice.text }}
-          </FlashNotice>
-        </div>
+          <section v-if="changelogLines.length" class="flash-changelog" aria-labelledby="flash-changelog-title">
+            <h2 id="flash-changelog-title" class="flash-changelog-title">
+              <FileText class="flash-changelog-icon" aria-hidden="true" />
+              <span>更新日志</span>
+            </h2>
+            <div class="flash-changelog-body">
+              <p v-for="(line, index) in changelogLines" :key="index" class="flash-changelog-line">{{ line }}</p>
+            </div>
+          </section>
 
-        <div class="selection-actions">
-          <div v-if="activeAdapter" class="flash-actions">
-            <VPButton
-              :text="connectionLabel"
-              size="big"
-              :disabled="isBusy || connecting || !canFlash || preparing"
-              @click="handlePrimaryAction"
-            />
-            <VPButton
-              v-if="resourceImportCapability"
-              :text="resourceImportCapability.buttonLabel"
-              size="big"
-              theme="alt"
-              :disabled="isBusy || connecting || !manifest"
-              @click="openResourceImport"
-            />
+          <div class="selection-actions">
+            <FlashNotice v-for="(notice, index) in selectionNotices" :key="index" :kind="notice.kind" :title="notice.title">
+              {{ notice.text }}
+            </FlashNotice>
+            <p v-if="manifestLoading" class="selection-status" role="status">{{ loadingText }}</p>
+            <p v-if="preparing" class="selection-status" role="status">{{ preparingText }}</p>
+            <div v-if="activeAdapter" class="flash-actions">
+              <VPButton
+                :text="connectionLabel"
+                size="big"
+                :disabled="isBusy || connecting || !canFlash || preparing"
+                @click="handlePrimaryAction"
+              />
+              <VPButton
+                v-if="resourceImportCapability"
+                :text="resourceImportCapability.buttonLabel"
+                size="big"
+                theme="alt"
+                :disabled="isBusy || connecting || !manifest"
+                @click="openResourceImport"
+              />
+            </div>
+            <div v-if="downloadLinks.length" class="flash-downloads">
+              <FlashTextLink
+                v-for="link in downloadLinks"
+                :key="link.id"
+                :href="link.url"
+                :filename="link.filename"
+                :title="link.description ?? link.label"
+                @error="handleDownloadError"
+              >
+                {{ link.label }}
+              </FlashTextLink>
+            </div>
+            <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
+            <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
+            <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
+            <div v-if="prepareError" class="flash-actions">
+              <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
+            </div>
           </div>
-          <div v-if="downloadLinks.length" class="flash-downloads">
-            <FlashTextLink
-              v-for="link in downloadLinks"
-              :key="link.id"
-              :href="link.url"
-              :filename="link.filename"
-              :title="link.description ?? link.label"
-              @error="handleDownloadError"
-            >
-              {{ link.label }}
-            </FlashTextLink>
-          </div>
-          <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-          <p v-if="preparing" role="status">{{ preparingText }}</p>
-          <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
-          <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
-          <div v-if="prepareError" class="flash-actions">
-            <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
-          </div>
-          <p v-if="manifestLoading" role="status">{{ loadingText }}</p>
+
+          <a class="device-guide-link" href="/guide/quick-start#在线刷机安装-justread">
+            <BookOpen class="device-guide-icon" aria-hidden="true" />
+            <span>操作说明</span>
+          </a>
         </div>
       </div>
     </section>
