@@ -64,6 +64,11 @@ let manifestRequest = 0
 
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) ?? null)
 const isSifliModel = computed(() => selectedModel.value?.programmer === 'sifli-sftool')
+const channelOptions = computed<FirmwareChannel[]>(() => {
+  if (isSifliModel.value) return ['stable', 'canary']
+  return selectedModel.value?.ota_channels?.canary?.web_flash_manifest ? ['stable', 'canary'] : ['stable']
+})
+const showChannelSelect = computed(() => channelOptions.value.length > 1)
 const activeAdapter = computed<PlatformAdapter>(() => isSifliModel.value ? sifliAdapter : esp32Adapter)
 const esp32Release = computed(() => manifest.value?.kind === 'esp32' ? manifest.value : null)
 const sifliRelease = computed(() => manifest.value?.kind === 'sifli' ? manifest.value : null)
@@ -231,6 +236,7 @@ function changeModel(event: Event) {
   const nextModelId = (event.target as HTMLSelectElement).value
   if (!models.value.some((model) => model.id === nextModelId) || nextModelId === selectedModelId.value) return
   selectedModelId.value = nextModelId
+  if (!channelOptions.value.includes(selectedChannel.value)) selectedChannel.value = 'stable'
   selectedDevice.value = null
   flow.value = 'selection'
   clearTransientMessages()
@@ -484,17 +490,19 @@ function handleDownloadError(message: string) {
       <div v-else class="selection-form">
         <div class="flash-config-grid">
           <div class="selection-fields">
-            <label class="field-label" for="device-model">设备型号</label>
-            <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
+            <select id="device-model" aria-label="设备型号" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
               <option v-for="device in models" :key="device.id" :value="device.id">
                 {{ device.display_name }}
               </option>
             </select>
-            <label class="field-label" for="firmware-channel">固件通道</label>
-            <select id="firmware-channel" :value="selectedChannel" :disabled="isBusy || connecting || manifestLoading" @change="changeChannel">
-              <option value="stable">正式版 Stable</option>
-              <option value="canary">测试版 Canary</option>
-            </select>
+            <template v-if="showChannelSelect">
+              <label class="field-label" for="firmware-channel">固件通道</label>
+              <select id="firmware-channel" :value="selectedChannel" :disabled="isBusy || connecting || manifestLoading" @change="changeChannel">
+                <option v-for="channel in channelOptions" :key="channel" :value="channel">
+                  {{ channel === 'stable' ? '正式版 Stable' : '测试版 Canary' }}
+                </option>
+              </select>
+            </template>
           </div>
 
           <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
@@ -502,7 +510,6 @@ function handleDownloadError(message: string) {
               <span class="device-meta-label">设备型号</span>
               <span class="device-meta-value">
                 <span>{{ selectedModel.display_name }}</span>
-                <code>{{ selectedModel.id }}</code>
               </span>
             </div>
             <div v-if="isSifliModel" class="device-meta-row">

@@ -55,10 +55,10 @@
 
 @media (min-width: 800px) {
   .flash-config-grid {
-    grid-template-columns: minmax(20rem, 1fr) minmax(20rem, 1fr);
+    grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
     grid-template-areas:
       "fields meta"
-      "actions meta";
+      "fields actions";
   }
 }
 
