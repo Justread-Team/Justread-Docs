@@ -105,6 +105,8 @@ const RESOURCE_BLOCK_BYTES = 16 * 1024
 const deviceFilters = [{ usbVendorId: 0x303a, usbProductId: 0x1001 }]
 const SIFLI_WEB_FLASHER_URL = 'https://wiki.sifli.com/tools/sftool/index.html'
 const SIFLI_MODEL_ID = 'mindreset-sf32lb57-epd-gyd7n6'
+const SIFLI_RELEASES_ORIGIN = 'https://justreadpan.smn.icu'
+const SIFLI_RELEASES_ROOT = '/guest'
 const SIFLI_USB_VENDOR_ID = 0x1a86
 const SIFLI_BAUD_RATE = 1_000_000
 const SIFLI_RESET_PULSE_MS = 100
@@ -116,31 +118,6 @@ const TEMPORARY_SIFLI_MODEL: DeviceModel = {
   ota_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/release.json`,
   programmer: 'sifli-sftool',
   sifli_web_flasher_url: SIFLI_WEB_FLASHER_URL,
-  ota_channels: {
-    stable: {
-      release_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/ota/stable/release.json`,
-      web_flash_manifest: null,
-    },
-    canary: {
-      release_manifest: `${DOWNLOADS_PATH}${SIFLI_MODEL_ID}/ota/canary/release.json`,
-      web_flash_manifest: null,
-    },
-  },
-}
-const TEMPORARY_SIFLI_RELEASE = {
-  version: "0.1.13",
-  otaPackage: {
-    label: '墨云芯 OTA 更新包',
-    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.13/ota-package.zip?sign=A9xtqc9U1YrvFfgyM3RhLE1l_q9SQODKbJ3PbWktfiE=:0",
-    bytes: 8414543,
-    sha256: '5e9c23e18e8aade4508ab401d3695e4b7b4047a16080a6103e887abccf92279c',
-  },
-  webFlashPackage: {
-    label: '墨云芯 SiFli 网页刷机 ZIP',
-    url: "https://justreadpan.smn.icu/p/guest/stable/0.1.13/firmware.zip?sign=jj0nsDUh96ixgc9L_5au7FInNyKG7pIDD-x-r54Nu5M=:0",
-    bytes: 8503098,
-    sha256: 'f938ad635ff48f9c20902bf734347cbff8b3e1fa59e7ec80b8eb51bbef2be01f',
-  },
 }
 const CH343_WINDOWS_DRIVER_URL = "https://justreadpan.smn.icu/p/guest/drivers/CH34x_Install_Windows_v3_4.zip?sign=LA1msnJS4e0_sxKs4WxNGjlITxIlLIyU-7K_2RrjpMU=:0"
 const flashSteps = ['下载并校验分区镜像', '连接并识别设备', '写入清单分区', '回读校验分区', '复位设备']
@@ -211,6 +188,31 @@ function cloudDownloadUrl(path: string) {
   return url.toString()
 }
 
+function sifliOpenListApiUrl(path: string) {
+  if (!path.startsWith(`${SIFLI_RELEASES_ROOT}/`) || path.includes('..') || path.includes('\\')
+      || path.includes('?') || path.includes('#')) {
+    throw new Error('justreadpan 墨云芯发布路径无效。')
+  }
+  const url = new URL('/api/fs/get', SIFLI_RELEASES_ORIGIN)
+  url.searchParams.set('path', path.slice(SIFLI_RELEASES_ROOT.length))
+  return url.toString()
+}
+
+async function resolveSifliOpenListUrl(path: string) {
+  const response = await fetch(sifliOpenListApiUrl(path), { cache: 'no-store' })
+  if (!response.ok) throw new Error(`justreadpan 下载链接解析失败（HTTP ${response.status}）。`)
+  const value: unknown = await response.json()
+  const data = value && typeof value === 'object' ? (value as { data?: unknown }).data : null
+  const rawUrl = data && typeof data === 'object' ? (data as { raw_url?: unknown }).raw_url : null
+  if (typeof rawUrl !== 'string') throw new Error('justreadpan 没有返回墨云芯文件下载链接。')
+  let url: URL
+  try { url = new URL(rawUrl) } catch { throw new Error('justreadpan 返回了无效的墨云芯文件下载链接。') }
+  if (url.origin !== SIFLI_RELEASES_ORIGIN || !url.pathname.startsWith('/p/guest/') || !url.searchParams.has('sign')) {
+    throw new Error('justreadpan 返回的墨云芯文件下载链接不安全。')
+  }
+  return url.toString()
+}
+
 function validModelDownloadPath(value: unknown, model: Pick<DeviceModel, 'resource_path'>) {
   if (typeof value !== 'string' || !value.startsWith(model.resource_path) || value.includes('..')) return false
   try { cloudDownloadUrl(value); return true } catch { return false }
@@ -258,6 +260,13 @@ function isAsset(value: unknown, expectedPath?: string): value is { path: string
   if (!Number.isSafeInteger(asset.bytes) || (asset.bytes ?? 0) <= 0 || typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(asset.sha256)) return false
   try { cloudDownloadUrl(asset.path) } catch { return false }
   return true
+}
+
+function isSifliReleaseAsset(value: unknown, expectedPath: string): value is { path: string; bytes: number; sha256: string } {
+  if (!value || typeof value !== 'object') return false
+  const asset = value as Partial<{ path: string; bytes: number; sha256: string }>
+  return asset.path === expectedPath && Number.isSafeInteger(asset.bytes) && (asset.bytes ?? 0) > 0
+    && typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(asset.sha256)
 }
 
 function parseAddress(value: number | string) {
@@ -463,20 +472,13 @@ async function loadManifest() {
 
 async function loadSifliManifest(request: number, model: DeviceModel, channel: FirmwareChannel) {
   try {
-    const releasePath = model.ota_channels?.[channel]?.release_manifest
-      ?? `${model.resource_path}ota/${channel}/release.json`
-    let response: Response
-    try {
-      response = await fetch(cloudDownloadUrl(releasePath), { cache: 'no-store' })
-    } catch (error) {
-      if (useTemporarySifliRelease(request, model, channel)) return
-      throw error
-    }
+    const releasePath = `${SIFLI_RELEASES_ROOT}/${channel}/release.json`
+    const releaseUrl = await resolveSifliOpenListUrl(releasePath)
+    const response = await fetch(releaseUrl, { cache: 'no-store' })
     if (!response.ok) {
-      if (response.status === 404 && useTemporarySifliRelease(request, model, channel)) return
       throw new Error(channel === 'canary'
-        ? 'Cloud 暂无可用的墨云芯 Canary 发布。'
-        : `Cloud 暂无可用的墨云芯正式版发布（HTTP ${response.status}）。`)
+        ? `justreadpan 暂无可用的墨云芯 Canary 发布（HTTP ${response.status}）。`
+        : `justreadpan 暂无可用的墨云芯正式版发布（HTTP ${response.status}）。`)
     }
     const value: unknown = await response.json()
     if (!value || typeof value !== 'object') throw new Error('墨云芯发布清单格式无效。')
@@ -488,21 +490,27 @@ async function loadSifliManifest(request: number, model: DeviceModel, channel: F
       web_flash_package?: unknown
     }
     if (release.model_id !== model.id || release.channel !== channel
-        || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) {
+        || typeof release.version !== 'string') {
       throw new Error('墨云芯发布清单与型号或通道不匹配。')
     }
+    const validVersion = channel === 'stable'
+      ? /^\d+\.\d+\.\d+$/.test(release.version)
+      : /^\d+\.\d+\.\d+-c\.\d+$/.test(release.version)
+    if (!validVersion) throw new Error('墨云芯发布清单版本号格式无效。')
 
-    const expectedOtaPath = `${model.resource_path}ota/${channel}/${release.version}/ota-package.zip`
-    const expectedWebPath = `${model.resource_path}web-flash/${channel}/${release.version}/firmware.zip`
-    const otaPackage = release.ota_package === undefined ? undefined
-      : isAsset(release.ota_package, expectedOtaPath)
-        ? { label: 'OTA 更新包', url: cloudDownloadUrl(release.ota_package.path),
-            bytes: release.ota_package.bytes, sha256: release.ota_package.sha256 }
+    const expectedOtaPath = `${SIFLI_RELEASES_ROOT}/${channel}/${release.version}/ota-package.zip`
+    const expectedWebPath = `${SIFLI_RELEASES_ROOT}/${channel}/${release.version}/firmware.zip`
+    const otaAsset = release.ota_package
+    const webFlashAsset = release.web_flash_package
+    const otaPackage = otaAsset === undefined ? undefined
+      : isSifliReleaseAsset(otaAsset, expectedOtaPath)
+        ? { label: 'OTA 更新包', url: await resolveSifliOpenListUrl(otaAsset.path),
+            bytes: otaAsset.bytes, sha256: otaAsset.sha256 }
         : null
-    const webFlashPackage = release.web_flash_package === undefined ? undefined
-      : isAsset(release.web_flash_package, expectedWebPath)
-        ? { label: 'SiFli 网页刷机 ZIP', url: cloudDownloadUrl(release.web_flash_package.path),
-            bytes: release.web_flash_package.bytes, sha256: release.web_flash_package.sha256 }
+    const webFlashPackage = webFlashAsset === undefined ? undefined
+      : isSifliReleaseAsset(webFlashAsset, expectedWebPath)
+        ? { label: 'SiFli 网页刷机 ZIP', url: await resolveSifliOpenListUrl(webFlashAsset.path),
+            bytes: webFlashAsset.bytes, sha256: webFlashAsset.sha256 }
         : null
     if (otaPackage === null || webFlashPackage === null) throw new Error('墨云芯固件包路径或校验信息无效。')
     if (request !== manifestRequest) return
@@ -738,20 +746,6 @@ async function startSifliFlashing() {
     if (activeSifliConnection === connection) activeSifliConnection = null
     isBusy.value = false
   }
-}
-
-function useTemporarySifliRelease(request: number, model: DeviceModel, channel: FirmwareChannel) {
-  if (request !== manifestRequest || channel !== 'stable' || model.id !== SIFLI_MODEL_ID) return false
-  manifest.value = {
-    model_id: model.id,
-    channel,
-    version: TEMPORARY_SIFLI_RELEASE.version,
-    flash: null,
-    otaPackage: TEMPORARY_SIFLI_RELEASE.otaPackage,
-    webFlashPackage: TEMPORARY_SIFLI_RELEASE.webFlashPackage,
-  }
-  manifestError.value = ''
-  return true
 }
 
 function isResourceAsset(value: unknown): value is { path: string; bytes: number; sha256: string } {
