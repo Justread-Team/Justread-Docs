@@ -11,8 +11,9 @@
 - `flash/flasher/`：
   - `catalog.ts`：读取并校验 `https://cdn.xmoa.smn.icu/downloads/catalog.json`（`cache: 'no-store'`），校验 `schema_version === 2`、`updated_at`、models/channels/platform、路径与 adapter 配置等；失败直接抛错，无内置回退。
   - `registry.ts`：`platform` 到适配器的注册表（`esp32` → `esp32Adapter`，`sifli` → `sifliAdapter`）；未知 `platform` 返回 `null`，页面显示不支持错误。
-  - `esp32.ts`：ESP32 适配器（`esptool-js` 写入、Web Serial 连接、资源导入、manifest 校验、按钮/链接/提示/loading 文案能力）；`loadEsp32Release` 生成 `startup`（优先 `release.system_font`，否则 `model.resources.startup`）与可选 `full-flash`（`channel.full_flash`）下载链接，资源导入视图通过 `startupLinkId` 匹配 `startup` 链接并用 `linkLabel` 显示“下载启动资源”。
-  - `sifli.ts`：思澈 SiFli 适配器（vendor wasm 刷机组件、OpenList 发布清单解析、完整固件 ZIP 校验与写入、复位、能力声明）；其中 `sifliSerialErrorMessage`/`sifliPortDiagnostic` 是思澈串口错误处理的一部分，保留 CH343 串口占用/断开/驱动、已打开（InvalidStateError）、权限拒绝（SecurityError）的中文提示，打开失败时状态为“打开所选 CH343 USB 串口失败。”，诊断附带选中串口 USB VID:PID。
+  - `esp32.ts`：ESP32 适配器（`esptool-js` 写入、Web Serial 连接、manifest 校验、按钮/链接/提示/loading 文案能力）；资源导入协议复用 `resources.ts`；`loadEsp32Release` 生成 `startup`（优先 `release.system_font`，否则 `model.resources.startup`）与可选 `full-flash`（`channel.full_flash`）下载链接，资源导入视图通过 `startupLinkId` 匹配 `startup` 链接并用 `linkLabel` 显示“下载启动资源”。
+  - `sifli.ts`：思澈 SiFli 适配器（vendor wasm 刷机组件、OpenList 发布清单解析、完整固件 ZIP 校验与写入、完成后不自动复位并提示长按电源键 10 秒手动开机、CH343 系统字体资源导入能力声明）；其中 `sifliSerialErrorMessage`/`sifliPortDiagnostic` 是思澈串口错误处理的一部分，保留 CH343 串口占用/断开/驱动、已打开（InvalidStateError）、权限拒绝（SecurityError）的中文提示，打开失败时状态为“打开所选 CH343 USB 串口失败。”，诊断附带选中串口 USB VID:PID。
+  - `resources.ts`：ESP32 与 SiFli 共用的 Web Serial 系统字体资源导入协议（`jr resources status`/`begin`、分块写入、`JR_UPLOAD_ACK`/`JR_UPLOAD_DONE` 校验、超时与错误诊断）；按平台传入 USB 过滤与波特率（ESP32 115200；SiFli CH343 1,000,000）。
   - `http.ts`：请求诊断、Cloud 路径校验、SHA-256/MD5、带大小/摘要校验的资源下载。
   - `types.ts`：catalog 契约、发布清单类型、`PlatformAdapter` 与 capability 接口。
   - `platform.ts`：前后端共享的固定常量（Cloud 根地址/下载前缀、块大小、USB VID/PID、SiFli 协议校验常量等）；不含设备身份、型号列表、发布源地址或通道枚举。
@@ -131,7 +132,7 @@
   - `固件通道`：仅当可用通道 >1 时渲染 `<select id="firmware-channel">`；单通道隐藏该下拉，通道 label 显示在详情卡。
 - 右栏设备详情卡 `.device-meta`（参考旧版 f80457d 的浅灰圆角卡片、左标签右值结构，保证文字对比度）包含：`设备型号`（`display_name`）、`selectedModel.meta`（有则逐行显示，如技术标识）、`固件通道`（当前通道 label）、`JustRead 版本`（`manifestVersion`，蓝紫色 `.device-meta-badge` 小 badge）。不展示 raw model id，不加发布日期、校验码等未要求内容。
 - 加载与切换：`loadManifest()` 开始时不清空 `manifest`，保留上一份 release 的详情、版本值与下载链接（`manifestAdapter` 保存产出该 release 的适配器，切换型号加载期间仍由它生成旧链接），等新 release 加载成功后在同一个 tick 替换 `manifest` 与 `manifestAdapter`；请求竞态继续用 `request` 编号丢弃旧响应。`manifestLoading` 期间禁用版本/通道 select 与操作按钮（不渲染会插入/移除的状态文本，避免右栏高度二次变化；preparing 状态通过主按钮文案体现），保证切换过程中 `.selection-details` 高度不塌陷、不闪回、仅在最终数据到达时更新一次；失败时保留旧内容并按现有顶部错误/诊断/重试逻辑提示。
-- 右栏操作区 `.selection-actions` 保留 selectionNotices、主按钮（`connectionLabel`，preparing 时显示适配器 `preparingText` 或“正在准备刷机组件…”）、仅 ESP32 capability 的资源导入按钮、下载链接、下载错误、prepareError 诊断与重试。主按钮与资源导入按钮上下排列，统一由 `.selection-actions .flash-actions` 单列网格 + `.VPButton` 固定 `height: 3rem`、`width: 100%`、`box-sizing: border-box` 控制，实测 `getBoundingClientRect` 的 width/height 完全相等。默认不显示额外状态文案、标题或帮助链接。
+- 右栏操作区 `.selection-actions` 保留 selectionNotices、主按钮（`connectionLabel`，preparing 时显示适配器 `preparingText` 或“正在准备刷机组件…”）、适配器 capability 的资源导入按钮（ESP32 与 SiFli）、下载链接、下载错误、prepareError 诊断与重试。主按钮与资源导入按钮上下排列，统一由 `.selection-actions .flash-actions` 单列网格 + `.VPButton` 固定 `height: 3rem`、`width: 100%`、`box-sizing: border-box` 控制，实测 `getBoundingClientRect` 的 width/height 完全相等。默认不显示额外状态文案、标题或帮助链接。资源导入视图保留与选择页一致的双栏布局：左栏设备型号选择器锁定禁用（`disabled`）并保留固定 220×280 设备图/SVG，右栏承载资源导入内容。
 - 标题与对齐/间距：`.flash-page > h1` 使用 `padding-inline: var(--flash-panel-padding)` 与 `.flash-panel` 内表单左右边缘对齐，639px 以下两者 `padding-inline` 都为 0；页面保持 1024px 最大宽度与对称留白。
 - 响应式：800px 以下 `.flash-selection` 单列堆叠，左栏（型号下拉 + 固定尺寸设备图）在上、右栏内容在下；639px 以下保持现有 padding 0/16px 边距与容器最大宽度策略，移动端无横向溢出。
 - 页脚：`flash/index.md` frontmatter 设置 `lastUpdated: false`，同时 `flash-ui.css` 隐藏 `.flash-layout .VPDocFooter`，flash 页不显示“最后更新于”。
