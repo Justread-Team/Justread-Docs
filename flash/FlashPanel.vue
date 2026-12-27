@@ -62,8 +62,23 @@ const confirmDetails = ref('')
 let confirmResolver: ((confirmed: boolean) => void) | null = null
 let manifestRequest = 0
 
+const CHANNEL_LABELS: Record<FirmwareChannel, string> = {
+  stable: '正式版 Stable',
+  canary: '测试版 Canary',
+}
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) ?? null)
 const isSifliModel = computed(() => selectedModel.value?.programmer === 'sifli-sftool')
+function availableChannelsFor(model: DeviceModel | null): FirmwareChannel[] {
+  if (!model) return ['stable']
+  if (model.programmer === 'sifli-sftool') return ['stable', 'canary']
+  const refs = model.ota_channels
+  if (!refs) return ['stable']
+  const channels: FirmwareChannel[] = ['stable']
+  if (refs.canary && refs.canary.web_flash_manifest !== null) channels.push('canary')
+  return channels
+}
+const availableChannels = computed<FirmwareChannel[]>(() => availableChannelsFor(selectedModel.value))
+const showChannelLabel = computed(() => availableChannels.value.length > 1)
 const activeAdapter = computed<PlatformAdapter>(() => isSifliModel.value ? sifliAdapter : esp32Adapter)
 const esp32Release = computed(() => manifest.value?.kind === 'esp32' ? manifest.value : null)
 const sifliRelease = computed(() => manifest.value?.kind === 'sifli' ? manifest.value : null)
@@ -145,11 +160,14 @@ async function initialize() {
     catalogWarningDetails.value = result.warningDetails ?? ''
   } catch (error) {
     models.value = [ESP32_FALLBACK_MODEL, SIFLI_MODEL]
-    catalogWarning.value = '无法读取在线设备清单，已使用内置配置。'
+    catalogWarning.value = '没能读取在线设备清单，先用内置配置。'
     catalogWarningDetails.value = diagnosticDetails(error, '读取 Cloud 设备型号清单')
   }
   if (!models.value.some((model) => model.id === selectedModelId.value)) {
     selectedModelId.value = models.value[0]?.id ?? ''
+  }
+  if (!availableChannels.value.includes(selectedChannel.value)) {
+    selectedChannel.value = 'stable'
   }
   await Promise.all([loadManifest(), preparePlatform()])
 }
@@ -231,6 +249,9 @@ function changeModel(event: Event) {
   const nextModelId = (event.target as HTMLSelectElement).value
   if (!models.value.some((model) => model.id === nextModelId) || nextModelId === selectedModelId.value) return
   selectedModelId.value = nextModelId
+  if (!availableChannels.value.includes(selectedChannel.value)) {
+    selectedChannel.value = 'stable'
+  }
   selectedDevice.value = null
   flow.value = 'selection'
   clearTransientMessages()
@@ -243,7 +264,8 @@ function changeModel(event: Event) {
 function changeChannel(event: Event) {
   if (isBusy.value || connecting.value) return
   const next = (event.target as HTMLSelectElement).value
-  if ((next !== 'stable' && next !== 'canary') || next === selectedChannel.value) return
+  if (next !== 'stable' && next !== 'canary') return
+  if (next === selectedChannel.value || !availableChannels.value.includes(next)) return
   selectedChannel.value = next
   selectedDevice.value = null
   flow.value = 'selection'
@@ -481,97 +503,113 @@ function handleDownloadError(message: string) {
         </div>
       </div>
 
-      <div v-else class="selection-form">
-        <label class="field-label" for="device-model">设备型号</label>
-        <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
-          <option v-for="device in models" :key="device.id" :value="device.id">
-            {{ device.display_name }}
-          </option>
-        </select>
-        <label class="field-label" for="firmware-channel">固件通道</label>
-        <select id="firmware-channel" :value="selectedChannel" :disabled="isBusy || connecting || manifestLoading" @change="changeChannel">
-          <option value="stable">正式版 Stable</option>
-          <option value="canary">测试版 Canary</option>
-        </select>
-
-        <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
-          <div class="device-meta-row">
-            <span class="device-meta-label">设备型号</span>
-            <span class="device-meta-value">
-              <span>{{ selectedModel.display_name }}</span>
-              <code>{{ selectedModel.id }}</code>
-            </span>
-          </div>
-          <div v-if="isSifliModel" class="device-meta-row">
-            <span class="device-meta-label">技术标识</span>
-            <span class="device-meta-value"><code>SF32LB57 · sf32lb57-epd-gyd7n6</code></span>
-          </div>
-          <div class="device-meta-row">
-            <span class="device-meta-label">固件通道</span>
-            <span class="device-meta-value">{{ selectedChannel === 'stable' ? '正式版 Stable' : '测试版 Canary' }}</span>
-          </div>
-          <div class="device-meta-row">
-            <span class="device-meta-label">JustRead 版本</span>
-            <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
-          </div>
+      <div v-else class="selection-form selection-layout">
+        <div class="selection-fields">
+          <label class="field-label" for="device-model">设备型号</label>
+          <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
+            <option v-for="device in models" :key="device.id" :value="device.id">
+              {{ device.display_name }}
+            </option>
+          </select>
+          <label v-if="showChannelLabel" class="field-label" for="firmware-channel">固件通道</label>
+          <select
+            id="firmware-channel"
+            :value="selectedChannel"
+            :aria-label="showChannelLabel ? undefined : '固件通道'"
+            :disabled="isBusy || connecting || manifestLoading"
+            @change="changeChannel"
+          >
+            <option v-for="channel in availableChannels" :key="channel" :value="channel">
+              {{ CHANNEL_LABELS[channel] }}
+            </option>
+          </select>
         </div>
 
-        <FlashNotice v-if="selectedModel && !isSifliModel && !manifestLoading && esp32Release && !esp32Release.flash" kind="info">
-          此通道的 {{ esp32Release.version }} 版本暂无匹配的网页刷机包。请选择其他已发布的通道或稍后重试。
-        </FlashNotice>
+        <div class="selection-meta">
+          <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
+            <div class="device-meta-row">
+              <span class="device-meta-label">设备型号</span>
+              <span class="device-meta-value">
+                <span>{{ selectedModel.display_name }}</span>
+                <code>{{ selectedModel.id }}</code>
+              </span>
+            </div>
+            <div v-if="isSifliModel" class="device-meta-row">
+              <span class="device-meta-label">技术标识</span>
+              <span class="device-meta-value"><code>SF32LB57 · sf32lb57-epd-gyd7n6</code></span>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">固件通道</span>
+              <span class="device-meta-value">{{ CHANNEL_LABELS[selectedChannel] }}</span>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">JustRead 版本</span>
+              <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
+            </div>
+          </div>
 
-        <template v-if="isSifliModel">
-          <FlashNotice kind="warning" title="完整刷机会清空设备数据">
-            完整刷机将擦除整片 NOR Flash，并写入工厂清单中的全部镜像；设备内的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，刷机期间不要断开设备。
+          <FlashNotice v-if="selectedModel && !isSifliModel && !manifestLoading && esp32Release && !esp32Release.flash" kind="info">
+            此通道的 {{ esp32Release.version }} 版本暂无匹配的网页刷机包。请选择其他已发布的通道或稍后重试。
           </FlashNotice>
-          <p class="flash-description">
-            墨云芯 · X7 Pro 使用 SF32LB57（NOR Flash，板型 sf32lb57-epd-gyd7n6）。请使用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。页面会从 justreadpan 动态读取当前通道发布清单，校验完整工厂固件 ZIP 后执行整片擦除、写入和复位；完成后由 SFTool 发送 burn_reset，未确认时通过 CH343 RTS 硬复位。
-          </p>
-          <div class="flash-actions">
-            <VPButton
-              :text="connectionLabel"
-              size="big"
-              :disabled="isBusy || connecting || !canFlash || preparing"
-              @click="startFlashing"
-            />
-          </div>
-          <div v-if="downloadLinks.length" class="flash-downloads">
-            <FlashTextLink
-              v-for="link in downloadLinks"
-              :key="link.id"
-              :href="link.url"
-              :filename="link.filename"
-              :title="link.description ?? link.label"
-              @error="handleDownloadError"
-            >
-              {{ link.label }}
-            </FlashTextLink>
-            <p class="flash-hint">
-              启动资源由设备通过 Wi-Fi OOBE 自动下载，不要求在网页中通过串口导入；也可下载系统字体后手动拷贝到 SD 卡。
+
+          <template v-if="isSifliModel">
+            <FlashNotice kind="warning" title="完整刷机会清空设备数据">
+              完整刷机将擦除整片 NOR Flash，并写入工厂清单中的全部镜像；设备内的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，刷机期间不要断开设备。
+            </FlashNotice>
+            <p class="flash-description">
+              墨云芯 · X7 Pro 使用 SF32LB57（NOR Flash，板型 sf32lb57-epd-gyd7n6）。请使用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。页面会从 justreadpan 动态读取当前通道发布清单，校验完整工厂固件 ZIP 后执行整片擦除、写入和复位；完成后由 SFTool 发送 burn_reset，未确认时通过 CH343 RTS 硬复位。
             </p>
-          </div>
-          <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-          <p v-if="preparing" role="status">正在准备 SiFli 刷机组件…</p>
-          <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
-          <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
-          <div v-if="prepareError" class="flash-actions">
-            <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
-          </div>
-        </template>
+          </template>
+        </div>
 
-        <template v-else>
-          <div class="flash-actions">
-            <VPButton
-              :text="connectionLabel"
-              size="big"
-              :disabled="isBusy || connecting || !canFlash || preparing"
-              @click="handlePrimaryAction"
-            />
-            <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
-          </div>
-        </template>
+        <div class="selection-actions">
+          <template v-if="isSifliModel">
+            <div class="flash-actions">
+              <VPButton
+                :text="connectionLabel"
+                size="big"
+                :disabled="isBusy || connecting || !canFlash || preparing"
+                @click="startFlashing"
+              />
+            </div>
+            <div v-if="downloadLinks.length" class="flash-downloads">
+              <FlashTextLink
+                v-for="link in downloadLinks"
+                :key="link.id"
+                :href="link.url"
+                :filename="link.filename"
+                :title="link.description ?? link.label"
+                @error="handleDownloadError"
+              >
+                {{ link.label }}
+              </FlashTextLink>
+              <p class="flash-hint">
+                启动资源由设备通过 Wi-Fi OOBE 自动下载，不要求在网页中通过串口导入；也可下载系统字体后手动拷贝到 SD 卡。
+              </p>
+            </div>
+            <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
+            <p v-if="preparing" role="status">正在准备 SiFli 刷机组件…</p>
+            <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
+            <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
+            <div v-if="prepareError" class="flash-actions">
+              <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
+            </div>
+          </template>
 
-        <p v-if="manifestLoading" role="status">{{ loadingText }}</p>
+          <template v-else>
+            <div class="flash-actions">
+              <VPButton
+                :text="connectionLabel"
+                size="big"
+                :disabled="isBusy || connecting || !canFlash || preparing"
+                @click="handlePrimaryAction"
+              />
+              <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
+            </div>
+          </template>
+
+          <p v-if="manifestLoading" role="status">{{ loadingText }}</p>
+        </div>
       </div>
     </section>
 

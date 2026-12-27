@@ -70,14 +70,14 @@ export async function loadDeviceCatalog(): Promise<CatalogResult> {
     }
     cloudModels = loadedModels.filter((model) => !isSifliCatalogModel(model))
   } catch (error) {
-    warning = '无法读取在线设备清单，已使用内置配置。'
+    warning = '没能读取在线设备清单，先用内置配置。'
     warningDetails = diagnosticDetails(error, '读取 Cloud 设备型号清单')
   }
 
   if (!cloudModels.length) {
     cloudModels = [ESP32_FALLBACK_MODEL]
     if (!warning) {
-      warning = 'Cloud 型号清单未包含小纸 Pico，已使用内置设备配置。'
+      warning = '没能读取在线设备清单，先用内置配置。'
     }
   }
   return {
