@@ -2,10 +2,16 @@
 
 | 术语 | 含义 |
 | --- | --- |
-| Read Pico / 小纸 Pico | 目标硬件平台；默认684×1216竖屏 |
+| 小纸 Pico | ESP32-S3 阅读器硬件平台；16 MiB Flash，1216 × 684 面板，684 × 1216 竖屏逻辑；上游 BSP 与设计草案中的“Read Pico”指同一硬件 |
+| 墨云芯 · X7 Pro | SiFli SF32LB57 阅读器硬件平台；发布型号 ID `mindreset-sf32lb57-epd-gyd7n6`；684 × 1216 墨水屏 |
+| SiFli | 思澈科技平台与 SDK 名称，SF32LB57 所属平台 |
+| SFTool | SiFli 的刷机工具与网页刷机组件；文件名和 URL 中的小写形式仅作为字面路径使用 |
+| 在线刷机 / 刷机 | 通过网页或设备流程安装、恢复固件的统一说法；写入 Flash 的动作称“写入” |
+| 启动资源 / OOBE | 首次启动所需的系统字体等资源；小纸 Pico 支持 Wi-Fi 下载或网页 USB 导入，墨云芯 · X7 Pro 采用 Wi-Fi OOBE，页面另提供启动资源下载 |
+| 发布清单 | 小纸 Pico 的 Cloud `models.json` 及 `web-flash/<channel>/<version>/manifest.json`；墨云芯 · X7 Pro 的 justreadpan OpenList `release.json` |
 | JustRead | 适配目标硬件的阅读器固件项目 |
 | 设计基线 | 目标规则集合；当前v0.2.1草案 |
-| 固件版本 | 可刷写的软件版本，与设计版本独立 |
+| 固件版本 | 可通过在线刷机或设备 OTA 安装的软件版本，与设计版本独立 |
 | 声明格式版本 | Mini App元数据结构版本，目前仅拟议 |
 | Token | 集中维护的颜色、排版和留白等语义值 |
 | 可见框 | 图标或文字实际占据的绘制边界 |

@@ -8,10 +8,10 @@
 
 1. 按[环境搭建](/developer/setup)安装项目实际要求的工具链。
 2. 阅读[代码结构](/developer/codebase)，找到入口、驱动、业务逻辑和界面实现。
-3. 按[构建、烧录与调试](/developer/build-flash-debug)验证修改。
+3. 按[构建、刷机与调试](/developer/build-flash-debug)验证修改。
 4. 按[贡献与发布](/developer/contributing-and-release)提交变更并记录兼容性。
 
-固件目标为 ESP-IDF 6.1、ESP32-S3、小纸 Pico 684 × 1216 逻辑分辨率。宿主 UI 构建还需要 CMake、Ninja、C/C++ 编译器和 Python 工具环境。
+固件目标包含两类平台：小纸 Pico 使用 ESP-IDF 6.1、ESP32-S3、684 × 1216 逻辑分辨率；墨云芯 · X7 Pro 使用 SiFli SF32LB57 独立移植工程 `ports/sifli_sf32lb57/`，采用 SCons 与 SiFli SDK 构建。宿主 UI 构建还需要 CMake、Ninja、C/C++ 编译器和 Python 工具环境。
 
 ## 锁屏与插件开发
 

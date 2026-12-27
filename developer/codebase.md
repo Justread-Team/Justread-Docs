@@ -16,5 +16,6 @@
 | 插件系统 | `components/reader_plugins` | 从 SD 卡加载受限 Lua 插件 |
 | 工程生成与裁剪 | `tools/build.py`、`tools/firmware.py`、`tools/pico_profile.py` | 固定上游参考、生成 UI、裁剪固件依赖并打包 |
 | 能力审计 | `tools/audit_firmware.py` | 检查分区、镜像体积、ELF 能力和内嵌字体 |
+| 墨云芯 · X7 Pro（SiFli）移植 | `ports/sifli_sf32lb57/` | SF32LB57 的 SiFli/RT-Thread 独立移植：启动、显示、字体、OOBE 启动资源、SD 卡阅读与 DFU OTA |
 
 文档站本身位于兄弟目录 `justread_docs/`，通过 pnpm 和 VitePress 构建。`design/` 中系统组件、Mini App 和首页小组件接口是设计材料，不是当前固件目录结构或 API。

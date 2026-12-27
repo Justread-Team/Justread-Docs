@@ -23,7 +23,12 @@ pnpm docs:preview  # 预览静态构建结果
 
 ## 在线刷机资源
 
-刷机页从 `https://cdn.xmoa.smn.icu/downloads/models.json` 获取设备型号和 OTA 通道清单，并读取对应版本的网页刷机包。系统字体资源由 Cloud 发布清单提供，固件和字体不存入文档仓库。
+刷机页按设备型号读取两套发布清单：
+
+- **小纸 Pico（ESP32-S3）**：从 Cloud 型号清单 `https://cdn.xmoa.smn.icu/downloads/models.json` 获取型号和 OTA 通道，并读取 `web_flash_manifest` 指向的网页刷机清单 `web-flash/<channel>/<version>/manifest.json`。清单列出 Bootloader、分区表、OTA 启动数据、应用和 SPIFFS 五类镜像的地址与摘要；网页刷机写入 SPIFFS，只保留 NVS。
+- **墨云芯 · X7 Pro（SiFli SF32LB57，型号 ID `mindreset-sf32lb57-epd-gyd7n6`）**：读取 justreadpan OpenList 的发布清单（stable 为 `https://justreadpan.smn.icu/api/fs/get?path=/stable/release.json`，canary 为 `/canary/release.json`），使用其中的 `web_flash_package` 和 `ota_package`。清单字段包含 `ota_format: sf32-dfu-zip`、`dfu_board: sf32lb57-epd-gyd7n6`、`dfu_layout: epd57-tf-dfu-font-v2`。
+
+固件和系统字体不存入文档仓库；启动资源及其余发布信息由对应发布清单提供。在线刷机与首次启动资源的差异见 `user/getting-started.md` 和 `user/settings-and-updates.md`。
 
 ## AI Agent 访问
 
