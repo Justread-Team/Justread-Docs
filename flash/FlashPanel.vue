@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { Circle, CircleCheck, LoaderCircle } from '@lucide/vue'
 import { VPButton } from 'vitepress/theme'
 import FlashConfirmDialog from './components/FlashConfirmDialog.vue'
@@ -25,17 +25,16 @@ import type {
 } from './flasher/types'
 
 const devicePlaceholderSvg = `
-  <text x="8" y="24" font-size="16" font-weight="700" fill="#30343b" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">JustRead</text>
-  <rect x="52" y="38" width="136" height="216" rx="20" fill="#e9edf2" stroke="#aeb6c0" stroke-width="3" />
-  <rect x="68" y="58" width="104" height="148" rx="7" fill="#f8f9fb" stroke="#c5ccd5" stroke-width="2" />
-  <rect x="82" y="78" width="48" height="5" rx="2.5" fill="#d3d8df" />
-  <rect x="82" y="95" width="76" height="4" rx="2" fill="#dde1e6" />
-  <rect x="82" y="107" width="68" height="4" rx="2" fill="#dde1e6" />
-  <rect x="82" y="119" width="74" height="4" rx="2" fill="#dde1e6" />
-  <rect x="82" y="131" width="52" height="4" rx="2" fill="#dde1e6" />
-  <rect x="188" y="86" width="5" height="24" rx="2.5" fill="#b3bbc5" />
-  <rect x="188" y="120" width="5" height="36" rx="2.5" fill="#b3bbc5" />
-  <circle cx="120" cy="230" r="9" fill="#d5dae0" stroke="#b3bbc5" stroke-width="2" />
+  <rect x="4" y="4" width="212" height="272" rx="26" fill="#e9edf2" stroke="#aeb6c0" stroke-width="4" />
+  <rect x="22" y="28" width="176" height="206" rx="10" fill="#f8f9fb" stroke="#c5ccd5" stroke-width="3" />
+  <rect x="44" y="56" width="92" height="9" rx="4.5" fill="#d3d8df" />
+  <rect x="44" y="86" width="128" height="7" rx="3.5" fill="#dde1e6" />
+  <rect x="44" y="106" width="112" height="7" rx="3.5" fill="#dde1e6" />
+  <rect x="44" y="126" width="124" height="7" rx="3.5" fill="#dde1e6" />
+  <rect x="44" y="146" width="88" height="7" rx="3.5" fill="#dde1e6" />
+  <rect x="210" y="84" width="6" height="34" rx="3" fill="#b3bbc5" />
+  <rect x="210" y="130" width="6" height="48" rx="3" fill="#b3bbc5" />
+  <circle cx="110" cy="252" r="9" fill="#d5dae0" stroke="#b3bbc5" stroke-width="3" />
 `
 
 type ViewState =
@@ -47,6 +46,7 @@ const selectedModelId = ref('')
 const selectedChannelId = ref('')
 const flow = ref<ViewState>('selection')
 const manifest = ref<FlashRelease | null>(null)
+const manifestAdapter = ref<PlatformAdapter | null>(null)
 const manifestLoading = ref(false)
 const manifestError = ref('')
 const manifestErrorDetails = ref('')
@@ -75,6 +75,8 @@ const resourceError = ref('')
 const resourceResult = ref<ResourceImportResult | ''>('')
 const confirmOpen = ref(false)
 const confirmDetails = ref('')
+const deviceImageLoaded = ref(false)
+const deviceImageFailed = ref(false)
 let confirmResolver: ((confirmed: boolean) => void) | null = null
 let manifestRequest = 0
 
@@ -116,13 +118,8 @@ const canFlash = computed(() => {
   if (!selectedModel.value || !manifest.value || !platformReady.value || !adapter) return false
   return adapter.capabilities.canFlash(manifest.value)
 })
-const loadingText = computed(() => {
-  const model = selectedModel.value
-  const adapter = activeAdapter.value
-  return model && adapter ? adapter.capabilities.loadingText(model) : ''
-})
 const downloadLinks = computed<DownloadLink[]>(() => {
-  const adapter = activeAdapter.value
+  const adapter = manifestAdapter.value
   const release = manifest.value
   return adapter && release ? adapter.capabilities.downloadLinks(release) : []
 })
@@ -141,15 +138,15 @@ const startupResourceLink = computed<DownloadLink | null>(() => {
   if (!capability) return null
   return manifest.value?.downloadLinks.find((link) => link.id === capability.startupLinkId) ?? null
 })
+const preparingText = computed(() => activeAdapter.value?.capabilities.preparingText ?? '')
 const connectionLabel = computed(() => {
-  if (preparing.value) return '正在准备刷机组件…'
+  if (preparing.value) return preparingText.value || '正在准备刷机组件…'
   if (connecting.value) return '正在连接…'
   if (isBusy.value) return '正在刷机…'
   const action = activeAdapter.value?.capabilities.primaryAction
   if (!action) return ''
   return selectedDevice.value && action.connectedLabel ? action.connectedLabel : action.label
 })
-const preparingText = computed(() => activeAdapter.value?.capabilities.preparingText ?? '')
 const resourceCompletionText = computed(() => {
   const capability = resourceImportCapability.value
   return capability ? capability.completionText(resourceResult.value) : ''
@@ -180,6 +177,11 @@ function createReporter(
     },
   }
 }
+
+watch(() => selectedModel.value?.image ?? '', () => {
+  deviceImageLoaded.value = false
+  deviceImageFailed.value = false
+})
 
 onMounted(() => {
   void loadCatalog()
@@ -216,6 +218,7 @@ async function loadCatalog() {
     selectedModelId.value = ''
     selectedChannelId.value = ''
     manifest.value = null
+    manifestAdapter.value = null
     manifestLoading.value = false
     manifestError.value = ''
     manifestErrorDetails.value = ''
@@ -241,7 +244,6 @@ async function loadManifest() {
   manifestLoading.value = true
   manifestError.value = ''
   manifestErrorDetails.value = ''
-  manifest.value = null
   if (!model || !channelDecl) {
     manifestLoading.value = false
     return
@@ -257,6 +259,7 @@ async function loadManifest() {
     const release = await adapter.loadRelease(model, channelDecl)
     if (request !== manifestRequest) return
     manifest.value = release
+    manifestAdapter.value = adapter
   } catch (error) {
     if (request !== manifestRequest) return
     manifestError.value = '刷机信息没加载出来，可能是网络不稳定，请刷新页面再试一次。'
@@ -310,6 +313,15 @@ function resetResourceState() {
   resourceProgress.value = 0
   resourceError.value = ''
   resourceResult.value = ''
+}
+
+function handleDeviceImageLoad() {
+  deviceImageLoaded.value = true
+}
+
+function handleDeviceImageError() {
+  deviceImageFailed.value = true
+  deviceImageLoaded.value = false
 }
 
 function changeModel(event: Event) {
@@ -590,23 +602,30 @@ function handleDownloadError(message: string) {
             </select>
           </div>
 
-          <div class="selection-device-media">
-            <img
-              v-if="selectedModel?.image"
-              :src="selectedModel.image"
-              :alt="selectedModel.display_name"
-              class="selection-device-image"
-            />
-            <svg
-              v-else
-              class="selection-device-svg"
-              viewBox="0 0 240 280"
-              role="img"
-              aria-label="设备示意图"
-              xmlns="http://www.w3.org/2000/svg"
-              v-html="devicePlaceholderSvg"
-            ></svg>
-          </div>
+          <img
+            v-if="selectedModel?.image && !deviceImageFailed"
+            :key="selectedModel.image"
+            :src="selectedModel.image"
+            :alt="selectedModel.display_name"
+            width="220"
+            height="280"
+            class="selection-device-image"
+            :class="{ 'is-loaded': deviceImageLoaded }"
+            @load="handleDeviceImageLoad"
+            @error="handleDeviceImageError"
+          />
+          <svg
+            v-else
+            class="selection-device-svg"
+            width="220"
+            height="280"
+            viewBox="0 0 220 280"
+            preserveAspectRatio="xMidYMid slice"
+            role="img"
+            aria-label="设备示意图"
+            xmlns="http://www.w3.org/2000/svg"
+            v-html="devicePlaceholderSvg"
+          ></svg>
         </div>
 
         <div class="selection-details">
@@ -661,13 +680,11 @@ function handleDownloadError(message: string) {
             <FlashNotice v-for="(notice, index) in selectionNotices" :key="index" :kind="notice.kind" :title="notice.title">
               {{ notice.text }}
             </FlashNotice>
-            <p v-if="manifestLoading" class="selection-status" role="status">{{ loadingText }}</p>
-            <p v-if="preparing" class="selection-status" role="status">{{ preparingText }}</p>
             <div v-if="activeAdapter" class="flash-actions">
               <VPButton
                 :text="connectionLabel"
                 size="big"
-                :disabled="isBusy || connecting || !canFlash || preparing"
+                :disabled="isBusy || connecting || !canFlash || preparing || manifestLoading"
                 @click="handlePrimaryAction"
               />
               <VPButton
@@ -675,7 +692,7 @@ function handleDownloadError(message: string) {
                 :text="resourceImportCapability.buttonLabel"
                 size="big"
                 theme="alt"
-                :disabled="isBusy || connecting || !manifest"
+                :disabled="isBusy || connecting || !manifest || manifestLoading"
                 @click="openResourceImport"
               />
             </div>

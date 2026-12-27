@@ -43,7 +43,7 @@
 - `platform`：适配器键（当前为 `esp32` 或 `sifli`；其他字符串会被识别但不支持）。
 - `aliases`（可选）：字符串数组；SiFli 校验 release manifest 的 `model_id` 时接受 `model.id` 及这些别名。
 - `meta`（可选）：`{ label, value }` 数组，渲染在右栏 `.device-meta` 设备详情卡的对应行（如技术标识）。
-- `image`（可选）：设备图片 URL，必须是非空、无 `username`/`password` 的 HTTPS URL；提供时左栏固定图片容器使用 `<img>` 展示，缺失时使用内联抽象 SVG 占位。
+- `image`（可选）：设备图片 URL，必须是非空、无 `username`/`password` 的 HTTPS URL；提供时左栏直接用固定 220×280 的 `<img>` 展示，缺失或加载失败时使用内联抽象 SVG 占位。
 - `adapter_config`：平台适配器配置；SiFli 需要 `release_source`（`{ type: "openlist", origin, root }`）。
 - `channels`：通道声明数组，每项包含：
   - `id`：通道标识（普通字符串，不再限定为固定枚举）。
@@ -74,7 +74,7 @@
 - `web_flash_manifest`：`web-flash/<channel>/<version>/manifest.json` 的 Cloud 路径；不可用时为 `null`。
 - `full_flash`（可选）：完整刷机包 Cloud 路径或 `null`；非空时在选择页右栏生成“下载完整刷机包”链接。
 - 模型级 `resources.startup`（可选）：Cloud 启动资源路径，作为“手动下载资源”链接的兜底来源；若 release manifest 有 `system_font`，`startup` 链接优先使用 `system_font`。选择页的启动资源链接显示“手动下载资源”，资源导入视图仍显示“下载启动资源”（两者共用 `id: "startup"` / `startupLinkId`）。
-- 模型级 `image`（可选）：设备图 HTTPS URL；提供时左栏展示图片，缺失时使用内联 SVG 占位。
+- 模型级 `image`（可选）：设备图 HTTPS URL；提供时左栏展示图片，缺失或加载失败时使用内联 SVG 占位。
 
 发布 `web-flash/<channel>/<version>/manifest.json` 及对应 bin 文件：
 
@@ -124,12 +124,14 @@
 ## 6. 修改功能的注意事项
 
 - 布局：`.flash-selection` 桌面为等宽左右双栏（`minmax(0, 1fr) minmax(0, 1fr)`、`gap: 2rem`），`align-items: center` 让左右两栏垂直中心对齐；右栏 `.selection-details` 高度 auto、不使用固定 `min-height` 或等高拉伸，高度按实际内容动态计算。
-- 左栏 `.selection-controls` 只保留两项：顶部 `设备型号` label + `<select id="device-model">`，下拉框正下方是固定 `13.75rem × 17.5rem`（220×280px）的 `.selection-device-media` 设备图容器。图片/占位 SVG 使用 `object-fit: contain` 居中；`catalog.image` 存在时用 `<img>`（alt 为 `display_name`），否则使用内容在 `<script setup>` 中定义并通过 `v-html` 注入的内联抽象 SVG 占位（左上角粗体深色“JustRead”、机身/屏幕/侧键/底部圆点）。左栏不得出现通道文字、版本字段、状态或其他内容；固定尺寸容器与固定左栏高度保证切换型号时图片容器和页面高度不跳变。
+- 左栏 `.selection-controls` 自身就是灰底卡片（`--flash-controls-bg` 用 `color-mix` 混合 `--vp-c-bg-soft` 与 `--vp-c-text-1`，比 `--vp-c-bg-soft` 深一档并适配明暗主题；`padding: 1.25rem`、`border-radius: 1rem`），内部只保留两项：顶部 `设备型号` label + `<select id="device-model">`（背景使用页面底色 `var(--vp-c-bg)` 保证对比度），下拉框正下方是设备图。不要再加 `.selection-device-media` 之类的外层包裹容器，`img.selection-device-image` / `svg.selection-device-svg` 直接作为 `.selection-controls` 子元素，固定 `13.75rem × 17.5rem`（220×280px）、居中，左栏不得出现通道文字、版本字段、状态或其他内容。
+- 设备图占位：`<img>` 带 `width="220" height="280"` 属性并由 CSS 固定宽高、`object-fit: contain`；加载期间用同尺寸 `--flash-image-placeholder-bg` 灰色 skeleton 渐变占位，加载完成加 `.is-loaded` 淡入并移除占位，加载失败切换为 `svg.selection-device-svg` 固定占位，任何状态都不塌陷、不出现破图。`svg.selection-device-svg` 使用 `width="220" height="280"`、`viewBox="0 0 220 280"`、`preserveAspectRatio="xMidYMid slice"`，内部设备图形铺满 220×280 区域，不含任何文字（尤其没有 “JustRead” 文本），内容由 `<script setup>` 常量 `devicePlaceholderSvg` 通过 `v-html` 注入。
 - 右栏 `.selection-details` 顶部是真实下拉控件 `.selection-selectors`（两列网格；只有版本一个时 `.is-single` 自适应占满）：
-  - `固件版本`：始终渲染真正的 `<select id="firmware-version">`（不可用只读框/div），加载后选项显示 `manifestVersion`；加载中显示“读取中…”并禁用，无版本时显示“—”。
+  - `固件版本`：始终渲染真正的 `<select id="firmware-version">`（不可用只读框/div），加载后选项显示 `manifestVersion`；加载中/无版本时保持 44px 高度，显示“读取中…”/“—”并禁用，不消失。
   - `固件通道`：仅当可用通道 >1 时渲染 `<select id="firmware-channel">`；单通道隐藏该下拉，通道 label 显示在详情卡。
 - 右栏设备详情卡 `.device-meta`（参考旧版 f80457d 的浅灰圆角卡片、左标签右值结构，保证文字对比度）包含：`设备型号`（`display_name`）、`selectedModel.meta`（有则逐行显示，如技术标识）、`固件通道`（当前通道 label）、`JustRead 版本`（`manifestVersion`，蓝紫色 `.device-meta-badge` 小 badge）。不展示 raw model id，不加发布日期、校验码等未要求内容。
-- 右栏操作区 `.selection-actions` 保留 selectionNotices、manifestLoading/preparing 状态、主按钮（`connectionLabel`）、仅 ESP32 capability 的资源导入按钮、下载链接、下载错误、prepareError 诊断与重试。主按钮与资源导入按钮上下排列，统一由 `.selection-actions .flash-actions` 单列网格 + `.VPButton` 固定 `height: 3rem`、`width: 100%`、`box-sizing: border-box` 控制，实测 `getBoundingClientRect` 的 width/height 完全相等。默认不显示额外状态文案、标题或帮助链接。
+- 加载与切换：`loadManifest()` 开始时不清空 `manifest`，保留上一份 release 的详情、版本值与下载链接（`manifestAdapter` 保存产出该 release 的适配器，切换型号加载期间仍由它生成旧链接），等新 release 加载成功后在同一个 tick 替换 `manifest` 与 `manifestAdapter`；请求竞态继续用 `request` 编号丢弃旧响应。`manifestLoading` 期间禁用版本/通道 select 与操作按钮（不渲染会插入/移除的状态文本，避免右栏高度二次变化；preparing 状态通过主按钮文案体现），保证切换过程中 `.selection-details` 高度不塌陷、不闪回、仅在最终数据到达时更新一次；失败时保留旧内容并按现有顶部错误/诊断/重试逻辑提示。
+- 右栏操作区 `.selection-actions` 保留 selectionNotices、主按钮（`connectionLabel`，preparing 时显示适配器 `preparingText` 或“正在准备刷机组件…”）、仅 ESP32 capability 的资源导入按钮、下载链接、下载错误、prepareError 诊断与重试。主按钮与资源导入按钮上下排列，统一由 `.selection-actions .flash-actions` 单列网格 + `.VPButton` 固定 `height: 3rem`、`width: 100%`、`box-sizing: border-box` 控制，实测 `getBoundingClientRect` 的 width/height 完全相等。默认不显示额外状态文案、标题或帮助链接。
 - 标题与对齐/间距：`.flash-page > h1` 使用 `padding-inline: var(--flash-panel-padding)` 与 `.flash-panel` 内表单左右边缘对齐，639px 以下两者 `padding-inline` 都为 0；页面保持 1024px 最大宽度与对称留白。
 - 响应式：800px 以下 `.flash-selection` 单列堆叠，左栏（型号下拉 + 固定尺寸设备图）在上、右栏内容在下；639px 以下保持现有 padding 0/16px 边距与容器最大宽度策略，移动端无横向溢出。
 - 页脚：`flash/index.md` frontmatter 设置 `lastUpdated: false`，同时 `flash-ui.css` 隐藏 `.flash-layout .VPDocFooter`，flash 页不显示“最后更新于”。
@@ -144,10 +146,12 @@
   - `pnpm docs:build`
   - `git diff --check`
 - 本地预览 `http://100.88.0.100:4173/flash/` 检查（建议 1440/1600 与 390 宽度）：
-  - 小纸 Pico：左栏只有设备型号下拉与固定 `220 × 280px` 图片容器（`catalog.image` PNG 加载成功，`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本 `0.3.4` badge）+ 两个等宽等高按钮 + 两个无下划线下载链接；
-  - 墨云芯 · X7 Pro：右栏“固件版本”select + “固件通道”select（`正式版 Stable`/`测试版 Canary`）+ 设备详情卡（含技术标识）+ 三个下载链接；左栏图片容器尺寸不变并使用含“JustRead”文本的内联 SVG 占位；按钮等宽等高；
+  - 小纸 Pico：左栏 `.selection-controls` DOM 中只有设备型号 `.selection-field` 与直接的 `img.selection-device-image`/`svg.selection-device-svg`（无 `.selection-device-media` 包裹），`.selection-controls` 背景为更深灰色（非透明/非白）且内部 select 为页面白底；图片固定 `220 × 280px`，`catalog.image` PNG 加载成功（`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本 `0.3.4` badge）+ 两个等宽等高按钮 + 两个无下划线下载链接；
+  - 墨云芯 · X7 Pro：右栏“固件版本”select + “固件通道”select（`正式版 Stable`/`测试版 Canary`）+ 设备详情卡（含技术标识）+ 三个下载链接；左栏图片固定 `220 × 280px` 并使用 `viewBox="0 0 220 280"`、铺满区域且不含任何文本（尤其不含 “JustRead”）的内联 SVG 占位；按钮等宽等高；
   - 两个型号均不出现额外帮助/日志/状态/页脚更新日期文案；切换通道后版本 select 选项与详情卡版本更新；
-  - 1440/1600px 下左右栏垂直中心 y 坐标误差 ≤1px，列间距 `2rem`（32px），标题 `h1` 内容左右边缘与表单对齐，切换型号图片容器位置与页面高度不跳变；390px 下左栏在上、右栏在下且无横向溢出；
+  - 用 CDP 拦截 `os-cdn.mindreset.tech` 图片请求：慢网时 `img.selection-device-image` 保持 `220 × 280px` 且显示灰色 skeleton 占位；加载完成后淡入并替换；请求失败时回退到同样 `220 × 280px` 的 SVG 占位，不塌陷、不破图；
+  - 用 CDP 拦截 `release.json` 延迟响应并切换通道/型号：期间 `.selection-details` 高度非 0、保持旧版本/旧链接且版本 select 保持 44px 高度（禁用状态），不出现闪回；仅在最终响应到达时版本/详情更新一次；
+  - 1440/1600px 下两型号页面高度一致（左栏固定高度主导）且左右栏垂直中心 y 坐标误差 ≤1px，列间距 `2rem`（32px），标题 `h1` 内容左右边缘与表单对齐，切换型号图片位置与页面高度不跳变；390px 下左栏在上、右栏在下且无横向溢出；
   - 资源导入视图仍能显示“下载启动资源”并返回设备选择。
 - 清单与 CORS：
   - `curl -H 'Origin: http://100.88.0.100:4173' https://cdn.xmoa.smn.icu/downloads/catalog.json`，确认返回 `schema_version: 2` 的清单和对应的 `Access-Control-Allow-Origin` 响应头。
