@@ -648,7 +648,7 @@ export const sifliAdapter: PlatformAdapter = {
       buttonLabel: '资源导入',
       title: '导入墨云芯系统资源',
       completedTitle: '墨云芯系统资源已就绪',
-      description: '请先插入 SD 卡并长按电源键 10 秒开机，等待 JustRead 启动后，通过 CH343 USB 串口导入系统字体。',
+      description: '首次启动需要系统字体等系统资源。请将 SD 卡插入设备并通过 USB 连接计算机；或在设备上通过 Wi-Fi 导入资源。若网络较差，也可以点击「手动下载资源」，将下载的资源保存到 SD 卡的 /.justread/system/fonts/ 目录，再插入设备启动。',
       startupLinkId: 'startup',
       linkLabel: '手动下载资源',
       actionLabel: '通过 USB 导入资源',
