@@ -160,12 +160,7 @@ export async function loadEsp32Release(model: CatalogModel, channel: CatalogChan
     throw new Error('Cloud 发布清单格式无效。')
   }
   const release = releaseValue as {
-    model_id?: unknown
-    channel?: unknown
-    version?: unknown
-    firmware?: unknown
-    system_font?: unknown
-    changelog?: unknown
+    model_id?: unknown; channel?: unknown; version?: unknown; firmware?: unknown; system_font?: unknown
   }
   if (release.model_id !== model.id || release.channel !== channel.id
       || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.version)) {
@@ -173,7 +168,6 @@ export async function loadEsp32Release(model: CatalogModel, channel: CatalogChan
   }
   if (!isCloudAsset(release.firmware)) throw new Error('Cloud 固件镜像路径或校验信息无效。')
   const firmware = release.firmware
-  const changelog = typeof release.changelog === 'string' ? release.changelog.trim() : ''
 
   let systemFont: ResourceAsset | null = null
   if (isCloudAsset(release.system_font)) {
@@ -244,7 +238,6 @@ export async function loadEsp32Release(model: CatalogModel, channel: CatalogChan
     flash,
     resources: systemFont ? { systemFont } : {},
     downloadLinks,
-    ...(changelog ? { changelog } : {}),
   }
 }
 

@@ -291,12 +291,6 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
     throw new Error(`${releaseLabel}版本号格式无效。`)
   }
 
-  const changelog = typeof release.changelog === 'string' && release.changelog.trim()
-    ? release.changelog.trim()
-    : typeof release.notes === 'string' && release.notes.trim()
-      ? release.notes.trim()
-      : undefined
-
   const otaExpectedPath = openListPath(source, `/${channel.id}/${release.version}/ota-package.zip`)
   const webExpectedPath = openListPath(source, `/${channel.id}/${release.version}/firmware.zip`)
   if (!isSifliReleaseAsset(release.ota_package, otaExpectedPath)) {
@@ -364,7 +358,6 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
     otaPackage,
     webFlashPackage,
     downloadLinks,
-    ...(changelog ? { changelog } : {}),
   }
 }
 

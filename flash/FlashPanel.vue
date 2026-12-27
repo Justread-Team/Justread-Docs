@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
-import { BookOpen, Circle, CircleCheck, FileText, LoaderCircle } from '@lucide/vue'
+import { Circle, CircleCheck, LoaderCircle } from '@lucide/vue'
 import { VPButton } from 'vitepress/theme'
 import FlashConfirmDialog from './components/FlashConfirmDialog.vue'
 import FlashDiagnostics from './components/FlashDiagnostics.vue'
@@ -100,17 +100,6 @@ const selectedChannelLabel = computed(() => {
 const showChannelSelect = computed(() => availableChannels.value.length > 1)
 const manifestVersion = computed(() => manifest.value?.version ?? '')
 const firmwareVersionText = computed(() => manifestVersion.value || (manifestLoading.value ? '读取中…' : '—'))
-const changelogLines = computed(() => {
-  const text = manifest.value?.changelog ?? ''
-  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-})
-const deviceConnectionStatus = computed(() => {
-  if (preparing.value) return '正在准备刷机组件…'
-  if (connecting.value) return '正在连接…'
-  if (isBusy.value) return '正在刷机…'
-  if (selectedDevice.value) return '已连接到设备'
-  return '未连接到设备'
-})
 const activeSteps = computed(() => activeAdapter.value?.capabilities.steps ?? [])
 const activeProgressSteps = computed(() => activeAdapter.value?.capabilities.progressSteps ?? [])
 const stepState = computed<'flashing' | 'complete' | 'error'>(() =>
@@ -592,44 +581,13 @@ function handleDownloadError(message: string) {
 
       <div v-else-if="models.length" class="selection-form flash-selection">
         <div class="selection-controls">
-          <div class="selection-fields">
-            <div class="selection-field">
-              <label class="field-label" for="device-model">设备型号</label>
-              <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
-                <option v-for="device in models" :key="device.id" :value="device.id">
-                  {{ device.display_name }}
-                </option>
-              </select>
-            </div>
-
-            <div class="selection-field" :class="{ 'selection-field-static': !showChannelSelect }">
-              <template v-if="showChannelSelect">
-                <label class="field-label" for="firmware-channel">固件通道</label>
-                <select
-                  id="firmware-channel"
-                  :value="selectedChannelId"
-                  :disabled="isBusy || connecting || manifestLoading"
-                  @change="changeChannel"
-                >
-                  <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
-                    {{ channel.label || channel.id }}
-                  </option>
-                </select>
-              </template>
-              <p v-else class="selection-static-channel">{{ selectedChannelLabel }}</p>
-            </div>
-
-            <div class="selection-field">
-              <label class="field-label" for="firmware-version">固件版本</label>
-              <input
-                id="firmware-version"
-                class="flash-readonly-field"
-                type="text"
-                readonly
-                :value="firmwareVersionText"
-                aria-readonly="true"
-              />
-            </div>
+          <div class="selection-field">
+            <label class="field-label" for="device-model">设备型号</label>
+            <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
+              <option v-for="device in models" :key="device.id" :value="device.id">
+                {{ device.display_name }}
+              </option>
+            </select>
           </div>
 
           <div class="selection-device-media">
@@ -652,25 +610,52 @@ function handleDownloadError(message: string) {
         </div>
 
         <div class="selection-details">
-          <div v-if="selectedModel" class="device-details-header">
-            <p class="device-details-name">{{ selectedModel.display_name }}</p>
-            <p class="device-details-status">{{ deviceConnectionStatus }}</p>
-            <div v-if="selectedModel.meta?.length" class="device-details-meta">
-              <span v-for="entry in selectedModel.meta" :key="entry.label" class="device-details-meta-item">
-                {{ entry.label }}：{{ entry.value }}
-              </span>
+          <div class="selection-selectors" :class="{ 'is-single': !showChannelSelect }">
+            <div class="selection-field">
+              <label class="field-label" for="firmware-version">固件版本</label>
+              <select
+                id="firmware-version"
+                :value="manifestVersion"
+                :disabled="manifestLoading || !manifestVersion"
+              >
+                <option v-if="manifestVersion" :value="manifestVersion">{{ manifestVersion }}</option>
+                <option v-else value="" disabled>{{ manifestLoading ? '读取中…' : '—' }}</option>
+              </select>
+            </div>
+
+            <div v-if="showChannelSelect" class="selection-field">
+              <label class="field-label" for="firmware-channel">固件通道</label>
+              <select
+                id="firmware-channel"
+                :value="selectedChannelId"
+                :disabled="isBusy || connecting || manifestLoading"
+                @change="changeChannel"
+              >
+                <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
+                  {{ channel.label || channel.id }}
+                </option>
+              </select>
             </div>
           </div>
 
-          <section v-if="changelogLines.length" class="flash-changelog" aria-labelledby="flash-changelog-title">
-            <h2 id="flash-changelog-title" class="flash-changelog-title">
-              <FileText class="flash-changelog-icon" aria-hidden="true" />
-              <span>更新日志</span>
-            </h2>
-            <div class="flash-changelog-body">
-              <p v-for="(line, index) in changelogLines" :key="index" class="flash-changelog-line">{{ line }}</p>
+          <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
+            <div class="device-meta-row">
+              <span class="device-meta-label">设备型号</span>
+              <span class="device-meta-value">{{ selectedModel.display_name }}</span>
             </div>
-          </section>
+            <div v-for="entry in selectedModel.meta ?? []" :key="entry.label" class="device-meta-row">
+              <span class="device-meta-label">{{ entry.label }}</span>
+              <code class="device-meta-value">{{ entry.value }}</code>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">固件通道</span>
+              <span class="device-meta-value">{{ selectedChannelLabel }}</span>
+            </div>
+            <div class="device-meta-row">
+              <span class="device-meta-label">JustRead 版本</span>
+              <span class="device-meta-badge">{{ firmwareVersionText }}</span>
+            </div>
+          </div>
 
           <div class="selection-actions">
             <FlashNotice v-for="(notice, index) in selectionNotices" :key="index" :kind="notice.kind" :title="notice.title">
@@ -713,11 +698,6 @@ function handleDownloadError(message: string) {
               <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
             </div>
           </div>
-
-          <a class="device-guide-link" href="/guide/quick-start#在线刷机安装-justread">
-            <BookOpen class="device-guide-icon" aria-hidden="true" />
-            <span>操作说明</span>
-          </a>
         </div>
       </div>
     </section>

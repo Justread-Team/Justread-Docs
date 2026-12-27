@@ -87,7 +87,6 @@ export type Esp32Release = {
   flash: WebFlashManifest | null
   resources: { systemFont?: ResourceAsset }
   downloadLinks: DownloadLink[]
-  changelog?: string
 }
 export type SifliRelease = {
   kind: 'sifli'
@@ -97,7 +96,6 @@ export type SifliRelease = {
   otaPackage: FirmwareAsset
   webFlashPackage: FirmwareAsset
   downloadLinks: DownloadLink[]
-  changelog?: string
 }
 export type FlashRelease = Esp32Release | SifliRelease
 export type ResourceImportResult = 'installed' | 'already' | 'not-needed'
