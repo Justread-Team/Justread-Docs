@@ -579,9 +579,10 @@ function handleDownloadError(message: string) {
               {{ resourceImportCapability.linkLabel }}
             </FlashTextLink>
             <VPButton
+              v-if="canImportResources"
               :text="isBusy ? resourceImportCapability.busyLabel : resourceImportCapability.actionLabel"
               size="big"
-              :disabled="isBusy || !canImportResources"
+              :disabled="isBusy"
               @click="startResourceImport"
             />
           </template>
@@ -725,11 +726,11 @@ function handleDownloadError(message: string) {
                 @click="handlePrimaryAction"
               />
               <VPButton
-                v-if="resourceImportCapability"
+                v-if="resourceImportCapability && canImportResources"
                 :text="resourceImportCapability.buttonLabel"
                 size="big"
                 theme="alt"
-                :disabled="isBusy || connecting || !canImportResources || manifestLoading"
+                :disabled="isBusy || connecting || manifestLoading"
                 @click="openResourceImport"
               />
             </div>

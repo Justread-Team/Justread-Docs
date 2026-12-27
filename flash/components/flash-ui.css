@@ -61,14 +61,14 @@
 .flash-selection {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--flash-gap-lg);
-  align-items: center;
+  align-items: start;
 }
 
 @media (min-width: 800px) {
   .flash-selection {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 2rem;
-    align-items: center;
+    align-items: start;
   }
 }
 
