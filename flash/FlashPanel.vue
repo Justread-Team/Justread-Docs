@@ -72,6 +72,7 @@ type SerialApi = {
 type SifliPackageEntry = { name: string; data: Uint8Array }
 type SifliManifestEntry = { path: string; address: number }
 type SifliSerialConnection = {
+  port?: { getInfo?: () => SerialPortInfo } | null
   requestAndOpen(
     baudRate?: number,
     filters?: Array<{ usbVendorId: number; usbProductId?: number }>,
@@ -148,6 +149,33 @@ function diagnosticDetails(error: unknown, phase: string) {
     ? error.details
     : `错误：${errorDescription(error)}`
   return `阶段：${phase}\n${details.replace(/([?&](?:sign|token|authorization)=)[^&\s]+/gi, '$1[已隐藏]')}`
+}
+
+function sifliSerialErrorMessage(error: unknown) {
+  const name = error instanceof Error ? error.name : ''
+  const message = error instanceof Error ? error.message : String(error)
+  if (name === 'NetworkError' && /open serial port/i.test(message)) {
+    return '无法打开所选的 CH343 USB 串口。串口可能正被其他程序或刷机页占用、设备刚刚断开，或 CH343 驱动没有正常工作。请关闭串口监视器和其他刷机页，拔插 USB，确认设备管理器中出现 CH343 COM 口后重新选择。'
+  }
+  if (name === 'InvalidStateError') {
+    return '所选串口已经打开。请关闭其他刷机页或串口程序后拔插 USB，再重新选择。'
+  }
+  if (name === 'SecurityError') {
+    return '浏览器拒绝打开串口。请使用 HTTPS 下的桌面版 Chrome 或 Edge，并允许该网页访问串口。'
+  }
+  return message || '无法打开 USB 串口。'
+}
+
+function sifliPortDiagnostic(connection: SifliSerialConnection) {
+  try {
+    const info = connection.port?.getInfo?.()
+    if (!info?.usbVendorId) return '选中串口：浏览器未提供 USB 设备标识。'
+    const vendorId = info.usbVendorId.toString(16).padStart(4, '0').toUpperCase()
+    const productId = (info.usbProductId ?? 0).toString(16).padStart(4, '0').toUpperCase()
+    return `选中串口：USB ${vendorId}:${productId}`
+  } catch {
+    return '选中串口：读取 USB 设备标识失败。'
+  }
 }
 
 async function fetchWithDiagnostics(label: string, url: string, init?: RequestInit) {
@@ -737,7 +765,7 @@ async function startSifliFlashing() {
     portPromise = connection.requestAndOpen(SIFLI_BAUD_RATE, [{ usbVendorId: SIFLI_USB_VENDOR_ID }])
   } catch (error) {
     flashState.value = 'sifli_error'
-    errorMessage.value = error instanceof Error ? error.message : '无法打开串口选择器。'
+    errorMessage.value = sifliSerialErrorMessage(error)
     errorDetails.value = diagnosticDetails(error, '打开 USB 串口选择器')
     return
   }
@@ -813,8 +841,10 @@ async function startSifliFlashing() {
       errorDetails.value = ''
     } else {
       flashState.value = 'sifli_error'
-      errorMessage.value = error instanceof Error ? error.message : '刷写失败，请检查串口连接后重试。'
-      errorDetails.value = diagnosticDetails(error, sifliStatusElement.value?.textContent || '刷写过程')
+      const openingSerialFailed = error instanceof Error && error.name === 'NetworkError' && /open serial port/i.test(error.message)
+      if (openingSerialFailed && sifliStatusElement.value) sifliStatusElement.value.textContent = '打开所选 CH343 USB 串口失败。'
+      errorMessage.value = sifliSerialErrorMessage(error)
+      errorDetails.value = `${diagnosticDetails(error, openingSerialFailed ? '打开 CH343 USB 串口' : sifliStatusElement.value?.textContent || '刷写过程')}\n${sifliPortDiagnostic(connection)}`
     }
   } finally {
     try { await connection.close() } catch { /* device may disconnect after flashing */ }
