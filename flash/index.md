@@ -1,6 +1,6 @@
 ---
-title: 在线刷写 JustRead
-description: 从 Cloud 型号清单刷写小纸 Pico，或在本页面一键刷写 SF32LB57 墨云芯并获取 OTA 更新包。
+title: 在线刷机 JustRead
+description: 小纸 Pico 与墨云芯 X7 Pro 的在线刷机入口。
 outline: false
 aside: false
 footer: false

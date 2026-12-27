@@ -1,3 +1,10 @@
+/* Let the online flasher use a wider content area (up to 1024px). */
+.flash-layout .VPDoc .container,
+.flash-layout .VPDoc .content-container,
+.flash-layout .VPDoc .content {
+  max-width: 1024px !important;
+}
+
 /* The flasher owns its form spacing; avoid stacking three mobile gutters. */
 @media (max-width: 639px) {
   .flash-layout .VPDoc {

@@ -3,15 +3,9 @@ import {
   SIFLI_BAUD_RATE,
   SIFLI_DFU_BOARD,
   SIFLI_DFU_LAYOUT,
-  SIFLI_DRIVER_PATH,
-  SIFLI_LEGACY_MODEL_IDS,
-  SIFLI_MODEL_ID,
   SIFLI_OTA_FORMAT,
-  SIFLI_RELEASES_ORIGIN,
-  SIFLI_RELEASES_ROOT,
   SIFLI_RESET_PULSE_MS,
   SIFLI_RESET_SETTLE_MS,
-  SIFLI_STARTUP_RESOURCE_PATH,
   SIFLI_USB_VENDOR_ID,
 } from './platform'
 import {
@@ -26,12 +20,13 @@ import {
   jsonWithDiagnostics,
 } from './http'
 import type {
-  DeviceModel,
+  CatalogChannel,
+  CatalogModel,
   DownloadLink,
   FirmwareAsset,
-  FirmwareChannel,
   FlashOutcome,
   FlashReporter,
+  OpenListReleaseSource,
   PlatformAdapter,
   PlatformFlashContext,
   SifliRelease,
@@ -94,7 +89,8 @@ let sifliFlasherLoad: Promise<void> | null = null
 let activeSifliConnection: SifliSerialConnection | null = null
 
 function docsAssetUrl(path: string) {
-  const base = new URL(import.meta.env.BASE_URL, window.location.origin)
+  const env = (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env
+  const base = new URL(env?.BASE_URL ?? '/', window.location.origin)
   return new URL(path.replace(/^\/+/, ''), base).toString()
 }
 
@@ -151,21 +147,43 @@ function sifliPortDiagnostic(connection: SifliSerialConnection) {
   }
 }
 
-function sifliOpenListApiUrl(path: string) {
-  if (!path.startsWith(`${SIFLI_RELEASES_ROOT}/`) || path.includes('..') || path.includes('\\')
-      || path.includes('?') || path.includes('#')) {
-    throw new Error('justreadpan 发布文件路径无效。')
+function releaseSourceFor(model: CatalogModel): OpenListReleaseSource {
+  const source = model.adapter_config?.release_source
+  if (!source || source.type !== 'openlist' || !source.origin || !source.root.startsWith('/')) {
+    throw new FlashDiagnosticError(
+      `${model.display_name} 的发布源配置无效。`,
+      '缺少 adapter_config.release_source，或类型与路径无效。',
+      '解析发布源配置',
+    )
   }
-  const url = new URL('/api/fs/get', SIFLI_RELEASES_ORIGIN)
-  url.searchParams.set('path', path.slice(SIFLI_RELEASES_ROOT.length))
+  return source
+}
+
+function openListPath(source: OpenListReleaseSource, path: string) {
+  if (source.root === '/') return path
+  return `${source.root}${path}`
+}
+
+function sifliOpenListApiUrl(path: string, source: OpenListReleaseSource) {
+  if (!path.startsWith(`${source.root}/`) || path.includes('..') || path.includes('\\')
+      || path.includes('?') || path.includes('#')) {
+    throw new Error('发布文件路径无效。')
+  }
+  const url = new URL('/api/fs/get', source.origin)
+  url.searchParams.set('path', path.slice(source.root.length))
   return url.toString()
 }
 
-async function resolveSifliOpenListUrl(path: string, label: string, expectedBytes?: number) {
-  const apiUrl = sifliOpenListApiUrl(path)
-  const response = await fetchWithDiagnostics(`justreadpan ${label}文件信息接口`, apiUrl, { cache: 'no-store' })
-  if (!response.ok) throw httpResponseError(`justreadpan ${label}下载链接解析`, apiUrl, response)
-  const value = await jsonWithDiagnostics(`justreadpan ${label}文件信息响应`, apiUrl, response)
+async function resolveSifliOpenListUrl(
+  path: string,
+  label: string,
+  source: OpenListReleaseSource,
+  expectedBytes?: number,
+) {
+  const apiUrl = sifliOpenListApiUrl(path, source)
+  const response = await fetchWithDiagnostics(`发布源 ${label}文件信息接口`, apiUrl, { cache: 'no-store' })
+  if (!response.ok) throw httpResponseError(`发布源 ${label}下载链接解析`, apiUrl, response)
+  const value = await jsonWithDiagnostics(`发布源 ${label}文件信息响应`, apiUrl, response)
   const record = value && typeof value === 'object' ? value as {
     code?: unknown
     message?: unknown
@@ -175,9 +193,9 @@ async function resolveSifliOpenListUrl(path: string, label: string, expectedByte
     const code = record?.code ?? '未知'
     const message = typeof record?.message === 'string' ? record.message : '未知错误'
     throw new FlashDiagnosticError(
-      `justreadpan 未找到${label}文件。`,
+      `发布源未找到${label}文件。`,
       `请求路径：${diagnosticUrl(apiUrl)}\nOpenList 返回：${code} ${message}`,
-      '解析 justreadpan 文件信息',
+      '解析发布源文件信息',
     )
   }
   const data = record.data && typeof record.data === 'object' ? record.data as {
@@ -188,18 +206,47 @@ async function resolveSifliOpenListUrl(path: string, label: string, expectedByte
     throw new FlashDiagnosticError(
       `${label}文件大小与发布清单不一致。`,
       `请求路径：${diagnosticUrl(apiUrl)}\n清单大小：${expectedBytes} 字节\n服务器大小：${data.size} 字节`,
-      '解析 justreadpan 文件信息',
+      '解析发布源文件信息',
     )
   }
   const rawUrl = data?.raw_url
-  if (typeof rawUrl !== 'string') throw new Error(`justreadpan 没有返回${label}文件下载链接。`)
+  if (typeof rawUrl !== 'string') throw new Error(`发布源没有返回${label}文件下载链接。`)
   let url: URL
-  try { url = new URL(rawUrl) } catch { throw new Error(`justreadpan 返回了无效的${label}文件下载链接。`) }
-  if (url.origin !== SIFLI_RELEASES_ORIGIN || !url.pathname.startsWith('/p/guest/') || !url.searchParams.has('sign')) {
-    throw new Error(`justreadpan 返回的${label}文件下载链接不安全。`)
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    throw new Error(`发布源返回了无效的${label}文件下载链接。`)
+  }
+  const publicRoot = source.root === '/' ? '/p/' : `/p${source.root}/`
+  if (url.origin !== source.origin || !url.pathname.startsWith(publicRoot) || !url.searchParams.has('sign')) {
+    throw new Error(`发布源返回的${label}文件下载链接不安全。`)
   }
   // OpenList serves /p/ responses with Access-Control-Allow-Origin: * when the browser sends Origin.
   return url.toString()
+}
+
+function resourceFilename(path: string) {
+  const name = path.split('/').filter(Boolean).at(-1)
+  if (!name) return 'download'
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
+
+async function resolveSifliResourceUrl(
+  source: OpenListReleaseSource,
+  path: string,
+  label: string,
+) {
+  if (path.startsWith('/downloads/')) return cloudDownloadUrl(path)
+  if (path.startsWith(`${source.root}/`)) return resolveSifliOpenListUrl(path, label, source)
+  throw new FlashDiagnosticError(
+    `${label}路径无效。`,
+    `资源路径：${path}`,
+    '解析资源路径',
+  )
 }
 
 function isSifliReleaseAsset(value: unknown, expectedPath: string) {
@@ -209,59 +256,59 @@ function isSifliReleaseAsset(value: unknown, expectedPath: string) {
     && typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(asset.sha256)
 }
 
-function acceptedSifliModelId(value: unknown) {
-  return typeof value === 'string' && (value === SIFLI_MODEL_ID
-    || (SIFLI_LEGACY_MODEL_IDS as readonly string[]).includes(value))
+function acceptedSifliModelId(model: CatalogModel, value: unknown) {
+  return typeof value === 'string' && (value === model.id || (model.aliases ?? []).includes(value))
 }
 
-export async function loadSifliRelease(model: DeviceModel, channel: FirmwareChannel): Promise<SifliRelease> {
-  const releasePath = `${SIFLI_RELEASES_ROOT}/${channel}/release.json`
-  const releaseUrl = await resolveSifliOpenListUrl(releasePath, '墨云芯 · X7 Pro 发布清单')
-  const response = await fetchWithDiagnostics('墨云芯 · X7 Pro 发布清单', releaseUrl, { cache: 'no-store' })
-  if (!response.ok) {
-    throw httpResponseError(
-      channel === 'canary' ? '读取墨云芯 · X7 Pro Canary 发布清单' : '读取墨云芯 · X7 Pro 正式版发布清单',
-      releaseUrl,
-      response,
-      '读取墨云芯 · X7 Pro 发布清单',
-    )
+export async function loadSifliRelease(model: CatalogModel, channel: CatalogChannel): Promise<SifliRelease> {
+  if (!channel.release) {
+    throw new FlashDiagnosticError('设备通道缺少发布清单路径。', `通道：${channel.id}\n缺少 release。`, '加载设备发布信息')
   }
-  const value = await jsonWithDiagnostics('墨云芯 · X7 Pro 发布清单', releaseUrl, response)
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('墨云芯 · X7 Pro 发布清单格式无效。')
+  const source = releaseSourceFor(model)
+  const releasePath = openListPath(source, channel.release)
+  const releaseLabel = `${model.display_name} 发布清单`
+  const releaseUrl = await resolveSifliOpenListUrl(releasePath, releaseLabel, source)
+  const response = await fetchWithDiagnostics(releaseLabel, releaseUrl, { cache: 'no-store' })
+  if (!response.ok) {
+    throw httpResponseError(`读取 ${releaseLabel}`, releaseUrl, response, releaseLabel)
+  }
+  const value = await jsonWithDiagnostics(releaseLabel, releaseUrl, response)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${releaseLabel}格式无效。`)
   const release = value as Record<string, unknown>
-  if (release.schema_version !== 1) throw new Error('墨云芯 · X7 Pro 发布清单 schema_version 不受支持（需要 1）。')
-  if (!acceptedSifliModelId(release.model_id)) throw new Error('墨云芯 · X7 Pro 发布清单 model_id 与当前型号不匹配。')
-  if (release.channel !== channel) throw new Error('墨云芯 · X7 Pro 发布清单与所选通道不匹配。')
+  if (release.schema_version !== 1) throw new Error(`${releaseLabel} schema_version 不受支持（需要 1）。`)
+  if (!acceptedSifliModelId(model, release.model_id)) throw new Error(`${releaseLabel} model_id 与当前型号不匹配。`)
+  if (release.channel !== channel.id) throw new Error(`${releaseLabel}与所选通道不匹配。`)
   if (release.ota_format !== SIFLI_OTA_FORMAT) {
-    throw new Error(`墨云芯 · X7 Pro 发布清单 ota_format 不支持（需要 ${SIFLI_OTA_FORMAT}）。`)
+    throw new Error(`${releaseLabel} ota_format 不支持（需要 ${SIFLI_OTA_FORMAT}）。`)
   }
   if (release.dfu_board !== SIFLI_DFU_BOARD) {
-    throw new Error(`墨云芯 · X7 Pro 发布清单 dfu_board 与 ${SIFLI_DFU_BOARD} 不匹配。`)
+    throw new Error(`${releaseLabel} dfu_board 与 ${SIFLI_DFU_BOARD} 不匹配。`)
   }
   if (release.dfu_layout !== SIFLI_DFU_LAYOUT) {
-    throw new Error(`墨云芯 · X7 Pro 发布清单 dfu_layout 与 ${SIFLI_DFU_LAYOUT} 不匹配。`)
+    throw new Error(`${releaseLabel} dfu_layout 与 ${SIFLI_DFU_LAYOUT} 不匹配。`)
   }
-  if (typeof release.version !== 'string') throw new Error('墨云芯 · X7 Pro 发布清单版本号格式无效。')
-  const validVersion = channel === 'stable'
-    ? /^\d+\.\d+\.\d+$/.test(release.version)
-    : /^\d+\.\d+\.\d+-c\.\d+$/.test(release.version)
-  if (!validVersion) throw new Error('墨云芯 · X7 Pro 发布清单版本号格式无效。')
+  if (typeof release.version !== 'string' || !/^\d+\.\d+\.\d+(?:-c\.\d+)?$/.test(release.version)) {
+    throw new Error(`${releaseLabel}版本号格式无效。`)
+  }
 
-  const otaExpectedPath = `${SIFLI_RELEASES_ROOT}/${channel}/${release.version}/ota-package.zip`
-  const webExpectedPath = `${SIFLI_RELEASES_ROOT}/${channel}/${release.version}/firmware.zip`
+  const otaExpectedPath = openListPath(source, `/${channel.id}/${release.version}/ota-package.zip`)
+  const webExpectedPath = openListPath(source, `/${channel.id}/${release.version}/firmware.zip`)
   if (!isSifliReleaseAsset(release.ota_package, otaExpectedPath)) {
-    throw new Error('墨云芯 · X7 Pro 发布清单缺少有效的 OTA 更新包信息。')
+    throw new Error(`${releaseLabel}缺少有效的 OTA 更新包信息。`)
   }
   if (!isSifliReleaseAsset(release.web_flash_package, webExpectedPath)) {
-    throw new Error('墨云芯 · X7 Pro 发布清单缺少有效的完整工厂固件包信息。')
+    throw new Error(`${releaseLabel}缺少有效的完整工厂固件包信息。`)
   }
   const otaAsset = release.ota_package as { path: string; bytes: number; sha256: string }
   const webAsset = release.web_flash_package as { path: string; bytes: number; sha256: string }
 
-  const [otaUrl, webUrl, driverUrl] = await Promise.all([
-    resolveSifliOpenListUrl(otaAsset.path, 'OTA 更新包', otaAsset.bytes),
-    resolveSifliOpenListUrl(webAsset.path, '完整工厂固件包', webAsset.bytes),
-    resolveSifliOpenListUrl(SIFLI_DRIVER_PATH, 'CH343 / CH34x Windows 驱动'),
+  const driverPath = model.resources?.driver
+  const startupPath = model.resources?.startup
+  const [otaUrl, webUrl, driverUrl, startupUrl] = await Promise.all([
+    resolveSifliOpenListUrl(otaAsset.path, 'OTA 更新包', source, otaAsset.bytes),
+    resolveSifliOpenListUrl(webAsset.path, '完整工厂固件包', source, webAsset.bytes),
+    driverPath ? resolveSifliResourceUrl(source, driverPath, 'CH343 / CH34x Windows 驱动') : Promise.resolve(null),
+    startupPath ? resolveSifliResourceUrl(source, startupPath, '启动资源') : Promise.resolve(null),
   ])
 
   const otaFilename = `${model.id}-${release.version}-ota.zip`
@@ -278,34 +325,35 @@ export async function loadSifliRelease(model: DeviceModel, channel: FirmwareChan
     bytes: webAsset.bytes,
     sha256: webAsset.sha256.toLowerCase(),
   }
-  const startupUrl = cloudDownloadUrl(SIFLI_STARTUP_RESOURCE_PATH)
-  const downloadLinks: DownloadLink[] = [
-    {
-      id: 'ota',
-      label: '下载 OTA 更新包',
-      url: otaUrl,
-      filename: otaFilename,
-      description: `JustRead ${release.version} OTA 更新包`,
-    },
-    {
+  const downloadLinks: DownloadLink[] = [{
+    id: 'ota',
+    label: '下载 OTA 更新包',
+    url: otaUrl,
+    filename: otaFilename,
+    description: `JustRead ${release.version} OTA 更新包`,
+  }]
+  if (startupPath && startupUrl) {
+    downloadLinks.push({
       id: 'startup',
       label: '下载启动资源',
       url: startupUrl,
-      filename: 'system.ttf',
+      filename: resourceFilename(startupPath),
       description: '首次启动系统字体资源',
-    },
-    {
+    })
+  }
+  if (driverPath && driverUrl) {
+    downloadLinks.push({
       id: 'driver',
       label: '下载 CH343 / CH34x Windows 驱动',
       url: driverUrl,
-      filename: 'CH34x_Install_Windows_v3_4.zip',
+      filename: resourceFilename(driverPath),
       description: 'CH343 / CH34x Windows USB 串口驱动',
-    },
-  ]
+    })
+  }
   return {
     kind: 'sifli',
     model_id: model.id,
-    channel,
+    channel: channel.id,
     version: release.version,
     otaPackage,
     webFlashPackage,
@@ -355,7 +403,7 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
     const file = flasher.findImage(packageFiles, packageManifest.name, path)
     if (!file?.data?.byteLength) throw new Error(`刷机 ZIP 缺少分区镜像：${path}`)
     return {
-      file: new File([file.data], path.split('/').at(-1) || 'firmware.bin', { type: 'application/octet-stream' }),
+      file: new File([file.data as BlobPart], path.split('/').at(-1) || 'firmware.bin', { type: 'application/octet-stream' }),
       data: file.data,
       address: entry.address,
     }
@@ -450,7 +498,7 @@ function emitLogChunk(reporter: FlashReporter, chunk: string) {
 
 async function flashSifli(context: PlatformFlashContext): Promise<FlashOutcome> {
   const { model, release, reporter, confirm } = context
-  if (release.kind !== 'sifli') throw new Error('当前发布清单不是墨云芯 · X7 Pro 发布清单。')
+  if (release.kind !== 'sifli') throw new Error(`当前发布清单不是 ${model.display_name} 发布清单。`)
   const flasher = sifliFlasherModule
   if (!flasher) {
     throw new FlashDiagnosticError(
@@ -603,9 +651,20 @@ async function flashSifli(context: PlatformFlashContext): Promise<FlashOutcome> 
 }
 
 export const sifliAdapter: PlatformAdapter = {
-  kind: 'sifli',
-  steps: SIFLI_STEPS,
-  progressSteps: [2, 3],
+  platform: 'sifli',
+  capabilities: {
+    steps: SIFLI_STEPS,
+    progressSteps: [2, 3],
+    primaryAction: {
+      label: '连接 CH343 并刷机',
+      connectBeforeFlash: false,
+    },
+    loadingText: (model) => `正在读取 ${model.display_name} 发布清单…`,
+    preparingText: '正在准备 SiFli 刷机组件…',
+    downloadLinks: (release) => release.kind === 'sifli' ? release.downloadLinks : [],
+    isChannelAvailable: (_model, channel) => typeof channel.release === 'string' && channel.release.trim().length > 0,
+    canFlash: (release) => release.kind === 'sifli' && Boolean(release.webFlashPackage),
+  },
   async prepare() {
     await ensureSifliFlasher()
   },

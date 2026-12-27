@@ -6,7 +6,7 @@ const developerSidebar = {
   items: [
     { text: '开发总览', link: '/developer/overview' },
     { text: '环境搭建', link: '/developer/setup' },
-    { text: '构建、烧录与调试', link: '/developer/build-flash-debug' },
+    { text: '构建、刷机与调试', link: '/developer/build-flash-debug' },
     { text: '代码结构', link: '/developer/codebase' },
     { text: '贡献与发布', link: '/developer/contributing-and-release' }
   ]
@@ -53,7 +53,7 @@ const developerAndComponentsSidebar = [
 export default defineConfig({
   lang: 'zh-CN',
   title: 'JustRead 文档',
-  description: 'JustRead 阅读器固件的使用说明、开发指南、组件查询与设计规范。',
+  description: 'JustRead 阅读器固件的在线刷机入口、使用说明、开发指南、组件查询与设计规范。',
   cleanUrls: true,
   // 原稿作为静态下载保留，不作为 Markdown 页面解析。
   srcExclude: ['public/**'],

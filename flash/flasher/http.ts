@@ -55,8 +55,8 @@ export async function fetchWithDiagnostics(label: string, url: string, init?: Re
   } catch (error) {
     const cause = errorDescription(error)
     throw new FlashDiagnosticError(
-      `${label}请求失败。请检查网络连接和服务器跨域响应。`,
-      `请求地址：${diagnosticUrl(url)}\n浏览器错误：${cause}\n跨域检查：此下载需要服务器返回 Access-Control-Allow-Origin；网络中断、浏览器拦截或服务器缺少该响应头都会导致此错误。`,
+      `${label}加载失败，请检查网络后重试。`,
+      `请求地址：${diagnosticUrl(url)}\n浏览器错误：${cause}\n可能原因：网络不稳定、暂时连不上服务器，或请求被浏览器拦截。请刷新页面再试一次。`,
     )
   }
 }
@@ -81,7 +81,7 @@ export async function jsonWithDiagnostics(label: string, url: string, response: 
 }
 
 export function sha256(data: Uint8Array) {
-  return crypto.subtle.digest('SHA-256', data).then((digest) =>
+  return crypto.subtle.digest('SHA-256', data as unknown as BufferSource).then((digest) =>
     Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(''),
   )
 }

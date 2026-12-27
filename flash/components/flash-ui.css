@@ -19,9 +19,9 @@
   align-content: start;
   justify-items: stretch;
   padding: max(2rem, env(safe-area-inset-top))
-    max(1.5rem, env(safe-area-inset-right))
+    max(0px, env(safe-area-inset-right))
     max(2rem, env(safe-area-inset-bottom))
-    max(1.5rem, env(safe-area-inset-left));
+    max(0px, env(safe-area-inset-left));
 }
 
 .flash-page > h1 {
@@ -39,16 +39,26 @@
 
 .selection-form {
   display: grid;
-  gap: var(--flash-gap-sm);
+  gap: var(--flash-gap-md);
 }
 
 .selection-layout {
-  grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    'fields meta'
-    'fields actions';
+    'fields'
+    'meta'
+    'actions';
   align-items: start;
   gap: var(--flash-gap-lg);
+}
+
+@media (min-width: 800px) {
+  .selection-layout {
+    grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
+    grid-template-areas:
+      'fields meta'
+      'fields actions';
+  }
 }
 
 .selection-fields,
@@ -473,15 +483,6 @@
 
   .selection-form select {
     min-height: 2.75rem;
-  }
-
-  .selection-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'fields'
-      'meta'
-      'actions';
-    gap: var(--flash-gap-md);
   }
 
   .flash-actions {

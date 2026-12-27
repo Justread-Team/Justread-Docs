@@ -1,8 +1,7 @@
 import type { Transport } from 'esptool-js'
 
 export type SerialPortHandle = ConstructorParameters<typeof Transport>[0]
-export type FirmwareChannel = 'stable' | 'canary'
-export type PlatformKind = 'esp32' | 'sifli'
+export type FirmwareChannel = string
 export type FirmwareAsset = {
   label: string
   url: string
@@ -11,28 +10,47 @@ export type FirmwareAsset = {
   filename?: string
 }
 export type ResourceAsset = FirmwareAsset & { blockBytes: number }
-export type DeviceFlashProfile = {
-  chip: string
-  flash_size: string
-  flash_mode: string
-  flash_freq: string
-  erase_all: boolean
-  partitions: Record<string, number>
-}
-export type ChannelManifestRefs = {
-  release_manifest: string
+
+export type CatalogChannel = {
+  id: FirmwareChannel
+  label?: string
+  default?: boolean
+  release_manifest?: string
   web_flash_manifest?: string | null
+  release?: string
 }
-export type DeviceModel = {
+export type CatalogMetaEntry = {
+  label: string
+  value: string
+}
+export type OpenListReleaseSource = {
+  type: 'openlist'
+  origin: string
+  root: string
+}
+export type AdapterConfig = {
+  release_source?: OpenListReleaseSource
+}
+export type CatalogResources = {
+  driver?: string
+  startup?: string
+}
+export type CatalogModel = {
   id: string
   display_name: string
-  programmer?: 'esptool-js' | 'sifli-sftool'
-  resource_path?: string
-  ota_manifest?: string
-  web_flash_manifest?: string
-  ota_channels?: Partial<Record<FirmwareChannel, ChannelManifestRefs>>
-  flash?: DeviceFlashProfile
+  platform: string
+  aliases?: string[]
+  meta?: CatalogMetaEntry[]
+  adapter_config?: AdapterConfig
+  channels: CatalogChannel[]
+  resources?: CatalogResources
 }
+export type DeviceCatalog = {
+  schema_version: 2
+  updated_at: string
+  models: CatalogModel[]
+}
+
 export type FlashImage = {
   kind: string
   path: string
@@ -65,7 +83,7 @@ export type Esp32Release = {
   channel: FirmwareChannel
   version: string
   flash: WebFlashManifest | null
-  resources: { systemFont: ResourceAsset }
+  resources: { systemFont?: ResourceAsset }
   downloadLinks: DownloadLink[]
 }
 export type SifliRelease = {
@@ -78,6 +96,45 @@ export type SifliRelease = {
   downloadLinks: DownloadLink[]
 }
 export type FlashRelease = Esp32Release | SifliRelease
+export type ResourceImportResult = 'installed' | 'already' | 'not-needed'
+export type ResourceImportOutcome = {
+  result: ResourceImportResult
+  status?: string
+}
+export type PlatformNotice = {
+  kind: 'info' | 'warning'
+  title?: string
+  text: string
+}
+export type PlatformPrimaryAction = {
+  label: string
+  connectedLabel?: string
+  connectBeforeFlash: boolean
+}
+export type ResourceImportCapability = {
+  buttonLabel: string
+  title: string
+  completedTitle: string
+  description: string
+  startupLinkId: string
+  linkLabel: string
+  actionLabel: string
+  busyLabel: string
+  progressLabel: string
+  completionText(result: ResourceImportResult | ''): string
+}
+export type PlatformCapabilities = {
+  steps: string[]
+  progressSteps: number[]
+  primaryAction: PlatformPrimaryAction
+  loadingText(model: CatalogModel): string
+  preparingText?: string
+  downloadLinks(release: FlashRelease): DownloadLink[]
+  notices?(model: CatalogModel, release: FlashRelease | null, loading: boolean): PlatformNotice[]
+  resourceImport?: ResourceImportCapability
+  isChannelAvailable(model: CatalogModel, channel: CatalogChannel): boolean
+  canFlash(release: FlashRelease): boolean
+}
 
 export interface FlashReporter {
   step(index: number): void
@@ -86,8 +143,8 @@ export interface FlashReporter {
   log(line: string): void
 }
 export interface PlatformFlashContext {
-  model: DeviceModel
-  channel: FirmwareChannel
+  model: CatalogModel
+  channel: CatalogChannel
   release: FlashRelease
   device: SerialPortHandle | null
   reporter: FlashReporter
@@ -99,17 +156,12 @@ export type FlashOutcome = {
   message?: string
   warning?: string
 }
-export type ResourceImportOutcome = {
-  result: 'installed' | 'already' | 'not-needed'
-  status?: string
-}
 export interface PlatformAdapter {
-  kind: PlatformKind
-  steps: string[]
-  progressSteps: number[]
+  platform: string
+  capabilities: PlatformCapabilities
   prepare?(): Promise<void>
-  loadRelease(model: DeviceModel, channel: FirmwareChannel): Promise<FlashRelease>
-  connectDevice?(model: DeviceModel): Promise<SerialPortHandle | null>
+  loadRelease(model: CatalogModel, channel: CatalogChannel): Promise<FlashRelease>
+  connectDevice?(model: CatalogModel): Promise<SerialPortHandle | null>
   flash(context: PlatformFlashContext): Promise<FlashOutcome>
   importResources?(context: PlatformFlashContext): Promise<ResourceImportOutcome>
   dispose?(): Promise<void>

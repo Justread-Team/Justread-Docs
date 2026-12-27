@@ -9,17 +9,18 @@ import FlashProgressBar from './components/FlashProgressBar.vue'
 import FlashSteps from './components/FlashSteps.vue'
 import FlashTextLink from './components/FlashTextLink.vue'
 import './components/flash-ui.css'
-import { ESP32_FALLBACK_MODEL, SIFLI_MODEL, loadDeviceCatalog } from './flasher/catalog'
-import { esp32Adapter } from './flasher/esp32'
+import { loadDeviceCatalog } from './flasher/catalog'
 import { FlashCancelledError, diagnosticDetails } from './flasher/http'
-import { sifliAdapter } from './flasher/sifli'
+import { getPlatformAdapter } from './flasher/registry'
 import type {
-  DeviceModel,
+  CatalogChannel,
+  CatalogModel,
   DownloadLink,
   FlashRelease,
   FlashReporter,
-  FirmwareChannel,
   PlatformAdapter,
+  PlatformNotice,
+  ResourceImportResult,
   SerialPortHandle,
 } from './flasher/types'
 
@@ -27,16 +28,17 @@ type ViewState =
   | 'selection' | 'flashing' | 'complete' | 'error'
   | 'resources' | 'resource_importing' | 'resource_complete' | 'resource_error'
 
-const models = ref<DeviceModel[]>([])
+const models = ref<CatalogModel[]>([])
 const selectedModelId = ref('')
-const selectedChannel = ref<FirmwareChannel>('stable')
+const selectedChannelId = ref('')
 const flow = ref<ViewState>('selection')
 const manifest = ref<FlashRelease | null>(null)
-const manifestLoading = ref(true)
+const manifestLoading = ref(false)
 const manifestError = ref('')
 const manifestErrorDetails = ref('')
-const catalogWarning = ref('')
-const catalogWarningDetails = ref('')
+const catalogLoading = ref(false)
+const catalogError = ref('')
+const catalogErrorDetails = ref('')
 const connecting = ref(false)
 const isBusy = ref(false)
 const preparing = ref(false)
@@ -56,35 +58,35 @@ const log = ref('')
 const resourceStatus = ref('')
 const resourceProgress = ref(0)
 const resourceError = ref('')
-const resourceResult = ref<'installed' | 'already' | 'not-needed' | ''>('')
+const resourceResult = ref<ResourceImportResult | ''>('')
 const confirmOpen = ref(false)
 const confirmDetails = ref('')
 let confirmResolver: ((confirmed: boolean) => void) | null = null
 let manifestRequest = 0
 
-const CHANNEL_LABELS: Record<FirmwareChannel, string> = {
-  stable: '正式版 Stable',
-  canary: '测试版 Canary',
-}
 const selectedModel = computed(() => models.value.find((model) => model.id === selectedModelId.value) ?? null)
-const isSifliModel = computed(() => selectedModel.value?.programmer === 'sifli-sftool')
-function availableChannelsFor(model: DeviceModel | null): FirmwareChannel[] {
-  if (!model) return ['stable']
-  if (model.programmer === 'sifli-sftool') return ['stable', 'canary']
-  const refs = model.ota_channels
-  if (!refs) return ['stable']
-  const channels: FirmwareChannel[] = ['stable']
-  if (refs.canary && refs.canary.web_flash_manifest !== null) channels.push('canary')
-  return channels
-}
-const availableChannels = computed<FirmwareChannel[]>(() => availableChannelsFor(selectedModel.value))
+const activeAdapter = computed<PlatformAdapter | null>(() => {
+  const model = selectedModel.value
+  return model ? getPlatformAdapter(model.platform) : null
+})
+const availableChannels = computed<CatalogChannel[]>(() => {
+  const model = selectedModel.value
+  if (!model) return []
+  const adapter = activeAdapter.value
+  return adapter
+    ? model.channels.filter((channel) => adapter.capabilities.isChannelAvailable(model, channel))
+    : model.channels
+})
+const selectedChannelDecl = computed<CatalogChannel | null>(() =>
+  availableChannels.value.find((channel) => channel.id === selectedChannelId.value) ?? null)
+const selectedChannelLabel = computed(() => {
+  const channel = selectedChannelDecl.value
+  return channel?.label || channel?.id || '—'
+})
 const showChannelLabel = computed(() => availableChannels.value.length > 1)
-const activeAdapter = computed<PlatformAdapter>(() => isSifliModel.value ? sifliAdapter : esp32Adapter)
-const esp32Release = computed(() => manifest.value?.kind === 'esp32' ? manifest.value : null)
-const sifliRelease = computed(() => manifest.value?.kind === 'sifli' ? manifest.value : null)
 const manifestVersion = computed(() => manifest.value?.version ?? '')
-const activeSteps = computed(() => activeAdapter.value.steps)
-const activeProgressSteps = computed(() => activeAdapter.value.progressSteps)
+const activeSteps = computed(() => activeAdapter.value?.capabilities.steps ?? [])
+const activeProgressSteps = computed(() => activeAdapter.value?.capabilities.progressSteps ?? [])
 const stepState = computed<'flashing' | 'complete' | 'error'>(() =>
   flow.value === 'error' ? 'error' : flow.value === 'complete' ? 'complete' : 'flashing')
 const showResourceView = computed(() => flow.value === 'resources'
@@ -95,27 +97,47 @@ const showProgressView = computed(() => flow.value === 'flashing'
   || flow.value === 'complete'
   || flow.value === 'error')
 const canFlash = computed(() => {
-  if (!selectedModel.value || !manifest.value || !platformReady.value) return false
-  if (isSifliModel.value) return Boolean(sifliRelease.value?.webFlashPackage)
-  return Boolean(esp32Release.value?.flash?.files.length)
+  const adapter = activeAdapter.value
+  if (!selectedModel.value || !manifest.value || !platformReady.value || !adapter) return false
+  return adapter.capabilities.canFlash(manifest.value)
 })
-const loadingText = computed(() => isSifliModel.value
-  ? `正在读取 ${selectedModel.value?.display_name ?? ''} 发布清单…`
-  : `正在读取 ${selectedModel.value?.display_name ?? ''} 型号和资源清单…`)
-const downloadLinks = computed<DownloadLink[]>(() => sifliRelease.value?.downloadLinks ?? [])
-const startupResourceLink = computed<DownloadLink | null>(() =>
-  esp32Release.value?.downloadLinks.find((link) => link.id === 'startup') ?? null)
+const loadingText = computed(() => {
+  const model = selectedModel.value
+  const adapter = activeAdapter.value
+  return model && adapter ? adapter.capabilities.loadingText(model) : ''
+})
+const downloadLinks = computed<DownloadLink[]>(() => {
+  const adapter = activeAdapter.value
+  const release = manifest.value
+  return adapter && release ? adapter.capabilities.downloadLinks(release) : []
+})
+const selectionNotices = computed<PlatformNotice[]>(() => {
+  const adapter = activeAdapter.value
+  const model = selectedModel.value
+  if (!adapter || !model) return []
+  return adapter.capabilities.notices?.(model, manifest.value, manifestLoading.value) ?? []
+})
+const resourceImportCapability = computed(() => activeAdapter.value?.capabilities.resourceImport ?? null)
+const canImportResources = computed(() => Boolean(resourceImportCapability.value
+  && activeAdapter.value?.importResources
+  && manifest.value))
+const startupResourceLink = computed<DownloadLink | null>(() => {
+  const capability = resourceImportCapability.value
+  if (!capability) return null
+  return manifest.value?.downloadLinks.find((link) => link.id === capability.startupLinkId) ?? null
+})
 const connectionLabel = computed(() => {
   if (preparing.value) return '正在准备刷机组件…'
   if (connecting.value) return '正在连接…'
   if (isBusy.value) return '正在刷机…'
-  if (isSifliModel.value) return '连接 CH343 并刷机'
-  return selectedDevice.value ? '开始刷机' : '连接设备'
+  const action = activeAdapter.value?.capabilities.primaryAction
+  if (!action) return ''
+  return selectedDevice.value && action.connectedLabel ? action.connectedLabel : action.label
 })
+const preparingText = computed(() => activeAdapter.value?.capabilities.preparingText ?? '')
 const resourceCompletionText = computed(() => {
-  if (resourceResult.value === 'already') return '设备已有有效系统字体，请继续在设备屏幕完成首次启动引导。'
-  if (resourceResult.value === 'not-needed') return '设备当前不需要导入首次启动资源。'
-  return '系统字体已写入设备 SD 卡。请在设备屏幕上选择登录或注册云账户，或暂不使用并进入书架。'
+  const capability = resourceImportCapability.value
+  return capability ? capability.completionText(resourceResult.value) : ''
 })
 
 const flashReporter = createReporter(status, progress, log, activeStepIndex)
@@ -145,54 +167,85 @@ function createReporter(
 }
 
 onMounted(() => {
-  void initialize()
+  void loadCatalog()
 })
 onBeforeUnmount(() => {
   settleConfirmation(false)
-  void activeAdapter.value.dispose?.()
+  void activeAdapter.value?.dispose?.()
 })
 
-async function initialize() {
+function syncChannelSelection() {
+  const channels = availableChannels.value
+  if (!channels.some((channel) => channel.id === selectedChannelId.value)) {
+    const preferred = channels.find((channel) => channel.default === true) ?? channels[0] ?? null
+    selectedChannelId.value = preferred?.id ?? ''
+  }
+}
+
+async function loadCatalog() {
+  if (catalogLoading.value) return
+  catalogLoading.value = true
+  catalogError.value = ''
+  catalogErrorDetails.value = ''
+  manifestRequest += 1
   try {
-    const result = await loadDeviceCatalog()
-    models.value = result.models
-    catalogWarning.value = result.warning ?? ''
-    catalogWarningDetails.value = result.warningDetails ?? ''
+    const catalog = await loadDeviceCatalog()
+    models.value = catalog.models
+    if (!models.value.some((model) => model.id === selectedModelId.value)) {
+      selectedModelId.value = models.value[0]?.id ?? ''
+    }
+    syncChannelSelection()
+    await Promise.all([loadManifest(), preparePlatform()])
   } catch (error) {
-    models.value = [ESP32_FALLBACK_MODEL, SIFLI_MODEL]
-    catalogWarning.value = '没能读取在线设备清单，先用内置配置。'
-    catalogWarningDetails.value = diagnosticDetails(error, '读取 Cloud 设备型号清单')
+    models.value = []
+    selectedModelId.value = ''
+    selectedChannelId.value = ''
+    manifest.value = null
+    manifestLoading.value = false
+    manifestError.value = ''
+    manifestErrorDetails.value = ''
+    platformReady.value = true
+    preparing.value = false
+    prepareError.value = ''
+    prepareErrorDetails.value = ''
+    flow.value = 'selection'
+    clearTransientMessages()
+    resetProgressState()
+    resetResourceState()
+    catalogError.value = '刷机清单没加载出来，请检查网络后重试。'
+    catalogErrorDetails.value = diagnosticDetails(error, '读取 Cloud 设备清单')
+  } finally {
+    catalogLoading.value = false
   }
-  if (!models.value.some((model) => model.id === selectedModelId.value)) {
-    selectedModelId.value = models.value[0]?.id ?? ''
-  }
-  if (!availableChannels.value.includes(selectedChannel.value)) {
-    selectedChannel.value = 'stable'
-  }
-  await Promise.all([loadManifest(), preparePlatform()])
 }
 
 async function loadManifest() {
   const request = ++manifestRequest
   const model = selectedModel.value
+  const channelDecl = selectedChannelDecl.value
   manifestLoading.value = true
   manifestError.value = ''
   manifestErrorDetails.value = ''
   manifest.value = null
-  if (!model) {
+  if (!model || !channelDecl) {
     manifestLoading.value = false
     return
   }
   const adapter = activeAdapter.value
+  if (!adapter) {
+    manifestError.value = '暂不支持该设备的刷机平台。'
+    manifestErrorDetails.value = diagnosticDetails(new Error(`未注册的平台：${model.platform}`), '解析设备平台')
+    manifestLoading.value = false
+    return
+  }
   try {
-    const release = await adapter.loadRelease(model, selectedChannel.value)
+    const release = await adapter.loadRelease(model, channelDecl)
     if (request !== manifestRequest) return
     manifest.value = release
   } catch (error) {
     if (request !== manifestRequest) return
-    manifestError.value = '刷机信息加载失败，请检查网络连接后刷新重试。'
-    const phase = model.programmer === 'sifli-sftool' ? '读取墨云芯 · X7 Pro 发布清单' : '加载设备发布信息'
-    manifestErrorDetails.value = diagnosticDetails(error, phase)
+    manifestError.value = '刷机信息没加载出来，可能是网络不稳定，请刷新页面再试一次。'
+    manifestErrorDetails.value = diagnosticDetails(error, '加载设备发布信息')
   } finally {
     if (request === manifestRequest) manifestLoading.value = false
   }
@@ -202,7 +255,7 @@ async function preparePlatform() {
   const adapter = activeAdapter.value
   prepareError.value = ''
   prepareErrorDetails.value = ''
-  if (!adapter.prepare) {
+  if (!adapter?.prepare) {
     preparing.value = false
     platformReady.value = true
     return
@@ -215,8 +268,8 @@ async function preparePlatform() {
   } catch (error) {
     if (activeAdapter.value === adapter) {
       platformReady.value = false
-      prepareError.value = error instanceof Error ? error.message : 'SiFli 刷机组件加载失败，请刷新页面后重试。'
-      prepareErrorDetails.value = diagnosticDetails(error, '加载 SiFli 刷机组件')
+      prepareError.value = error instanceof Error ? error.message : '刷机组件加载失败，请刷新页面后重试。'
+      prepareErrorDetails.value = diagnosticDetails(error, '准备刷机组件')
     }
   } finally {
     if (activeAdapter.value === adapter) preparing.value = false
@@ -249,9 +302,7 @@ function changeModel(event: Event) {
   const nextModelId = (event.target as HTMLSelectElement).value
   if (!models.value.some((model) => model.id === nextModelId) || nextModelId === selectedModelId.value) return
   selectedModelId.value = nextModelId
-  if (!availableChannels.value.includes(selectedChannel.value)) {
-    selectedChannel.value = 'stable'
-  }
+  syncChannelSelection()
   selectedDevice.value = null
   flow.value = 'selection'
   clearTransientMessages()
@@ -264,9 +315,9 @@ function changeModel(event: Event) {
 function changeChannel(event: Event) {
   if (isBusy.value || connecting.value) return
   const next = (event.target as HTMLSelectElement).value
-  if (next !== 'stable' && next !== 'canary') return
-  if (next === selectedChannel.value || !availableChannels.value.includes(next)) return
-  selectedChannel.value = next
+  if (!next || next === selectedChannelId.value) return
+  if (!availableChannels.value.some((channel) => channel.id === next)) return
+  selectedChannelId.value = next
   selectedDevice.value = null
   flow.value = 'selection'
   clearTransientMessages()
@@ -307,15 +358,18 @@ async function connectDevice() {
 }
 
 function handlePrimaryAction() {
-  if (isSifliModel.value || selectedDevice.value) void startFlashing()
-  else void connectDevice()
+  const adapter = activeAdapter.value
+  if (!adapter) return
+  if (adapter.capabilities.primaryAction.connectBeforeFlash && !selectedDevice.value) void connectDevice()
+  else void startFlashing()
 }
 
 async function startFlashing() {
   const model = selectedModel.value
   const release = manifest.value
+  const channelDecl = selectedChannelDecl.value
   const adapter = activeAdapter.value
-  if (isBusy.value || connecting.value || !model || !release || !canFlash.value) return
+  if (isBusy.value || connecting.value || !model || !release || !channelDecl || !adapter || !canFlash.value) return
   pendingFirmwareName.value = `${model.display_name} · JustRead ${release.version}`
   isBusy.value = true
   clearTransientMessages()
@@ -324,7 +378,7 @@ async function startFlashing() {
   try {
     const outcome = await adapter.flash({
       model,
-      channel: selectedChannel.value,
+      channel: channelDecl,
       release,
       device: selectedDevice.value,
       reporter: flashReporter,
@@ -363,7 +417,7 @@ function returnToSelection() {
 }
 
 function openResourceImport() {
-  if (isBusy.value || connecting.value) return
+  if (isBusy.value || connecting.value || !resourceImportCapability.value || !manifest.value) return
   selectedDevice.value = null
   flow.value = 'resources'
   resetResourceState()
@@ -373,8 +427,11 @@ function openResourceImport() {
 
 async function startResourceImport() {
   const model = selectedModel.value
-  const release = esp32Release.value
-  if (isBusy.value || !model || !release || !esp32Adapter.importResources) return
+  const release = manifest.value
+  const channelDecl = selectedChannelDecl.value
+  const adapter = activeAdapter.value
+  if (isBusy.value || !model || !channelDecl || !release || !adapter?.importResources
+      || !adapter.capabilities.resourceImport) return
   isBusy.value = true
   flow.value = 'resource_importing'
   resourceStatus.value = '连接设备…'
@@ -383,9 +440,9 @@ async function startResourceImport() {
   resourceResult.value = ''
   errorDetails.value = ''
   try {
-    const outcome = await esp32Adapter.importResources({
+    const outcome = await adapter.importResources({
       model,
-      channel: selectedChannel.value,
+      channel: channelDecl,
       release,
       device: null,
       reporter: resourceReporter,
@@ -418,66 +475,70 @@ function handleDownloadError(message: string) {
     <h1>在线刷机</h1>
     <section class="flash-panel">
       <div
-        v-if="!showResourceView && !showProgressView && (manifestError || catalogWarning || errorMessage)"
+        v-if="!showResourceView && !showProgressView && (catalogError || manifestError || errorMessage)"
         class="flash-top-notices"
       >
-        <template v-if="manifestError">
+        <template v-if="catalogError">
+          <FlashNotice kind="error">{{ catalogError }}</FlashNotice>
+          <FlashDiagnostics v-if="catalogErrorDetails" :details="catalogErrorDetails" />
+          <div class="flash-actions">
+            <VPButton text="重试" theme="alt" :disabled="catalogLoading" @click="loadCatalog" />
+          </div>
+        </template>
+        <template v-else-if="manifestError">
           <FlashNotice kind="error">{{ manifestError }}</FlashNotice>
           <FlashDiagnostics v-if="manifestErrorDetails" :details="manifestErrorDetails" />
         </template>
-        <template v-else-if="catalogWarning">
-          <FlashNotice kind="warning">{{ catalogWarning }}</FlashNotice>
-          <FlashDiagnostics v-if="catalogWarningDetails" :details="catalogWarningDetails" />
-        </template>
-        <template v-if="errorMessage">
+        <template v-else-if="errorMessage">
           <FlashNotice kind="error">{{ errorMessage }}</FlashNotice>
           <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
         </template>
       </div>
+
       <div v-if="showResourceView" class="selection-form">
-        <p class="flash-section-title">{{ flow === 'resource_complete' ? '首次启动资源已就绪' : '导入首次启动资源' }}</p>
-        <template v-if="flow === 'resource_complete'">
-          <p>{{ resourceCompletionText }}</p>
-        </template>
-        <template v-else>
-          <p>
-            首次启动需要系统字体等系统资源。请插入设备 SD 卡并通过 USB 连接设备；设备也支持通过 Wi-Fi OOBE 自动下载启动资源，无需在网页中通过串口导入。
-          </p>
-          <FlashTextLink
-            v-if="startupResourceLink"
-            :href="startupResourceLink.url"
-            :filename="startupResourceLink.filename"
-            :title="startupResourceLink.description"
-            @error="handleDownloadError"
-          >
-            下载启动资源
-          </FlashTextLink>
-          <VPButton
-            :text="isBusy ? '正在导入…' : '通过 USB 导入资源'"
-            size="big"
-            :disabled="isBusy || !esp32Release"
-            @click="startResourceImport"
+        <template v-if="resourceImportCapability">
+          <p class="flash-section-title">{{ flow === 'resource_complete' ? resourceImportCapability.completedTitle : resourceImportCapability.title }}</p>
+          <template v-if="flow === 'resource_complete'">
+            <p>{{ resourceCompletionText }}</p>
+          </template>
+          <template v-else>
+            <p>{{ resourceImportCapability.description }}</p>
+            <FlashTextLink
+              v-if="startupResourceLink"
+              :href="startupResourceLink.url"
+              :filename="startupResourceLink.filename"
+              :title="startupResourceLink.description"
+              @error="handleDownloadError"
+            >
+              {{ resourceImportCapability.linkLabel }}
+            </FlashTextLink>
+            <VPButton
+              :text="isBusy ? resourceImportCapability.busyLabel : resourceImportCapability.actionLabel"
+              size="big"
+              :disabled="isBusy || !canImportResources"
+              @click="startResourceImport"
+            />
+          </template>
+          <div v-if="resourceStatus" class="step-row">
+            <LoaderCircle v-if="isBusy" class="step-icon spinning" aria-hidden="true" />
+            <CircleCheck v-else-if="flow === 'resource_complete'" class="step-icon" aria-hidden="true" />
+            <Circle v-else class="step-icon" aria-hidden="true" />
+            <span>{{ resourceStatus }}</span>
+            <span v-if="flow === 'resource_importing' && resourceProgress > 0" class="step-percent">{{ resourceProgress }}%</span>
+          </div>
+          <FlashProgressBar
+            v-if="flow === 'resource_importing' && resourceProgress > 0"
+            :value="resourceProgress"
+            :label="resourceImportCapability.progressLabel"
+            :indented="false"
           />
+          <FlashNotice v-if="resourceError" kind="error">{{ resourceError }}</FlashNotice>
+          <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
+          <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
+          <div class="flash-actions">
+            <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
+          </div>
         </template>
-        <div v-if="resourceStatus" class="step-row">
-          <LoaderCircle v-if="isBusy" class="step-icon spinning" aria-hidden="true" />
-          <CircleCheck v-else-if="flow === 'resource_complete'" class="step-icon" aria-hidden="true" />
-          <Circle v-else class="step-icon" aria-hidden="true" />
-          <span>{{ resourceStatus }}</span>
-          <span v-if="flow === 'resource_importing' && resourceProgress > 0" class="step-percent">{{ resourceProgress }}%</span>
-        </div>
-        <FlashProgressBar
-          v-if="flow === 'resource_importing' && resourceProgress > 0"
-          :value="resourceProgress"
-          label="系统字体导入"
-          :indented="false"
-        />
-        <FlashNotice v-if="resourceError" kind="error">{{ resourceError }}</FlashNotice>
-        <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-        <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
-        <div class="flash-actions">
-          <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
-        </div>
       </div>
 
       <div v-else-if="showProgressView" class="flash-progress">
@@ -503,7 +564,7 @@ function handleDownloadError(message: string) {
         </div>
       </div>
 
-      <div v-else class="selection-form selection-layout">
+      <div v-else-if="models.length" class="selection-form selection-layout">
         <div class="selection-fields">
           <label class="field-label" for="device-model">设备型号</label>
           <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
@@ -514,13 +575,13 @@ function handleDownloadError(message: string) {
           <label v-if="showChannelLabel" class="field-label" for="firmware-channel">固件通道</label>
           <select
             id="firmware-channel"
-            :value="selectedChannel"
+            :value="selectedChannelId"
             :aria-label="showChannelLabel ? undefined : '固件通道'"
             :disabled="isBusy || connecting || manifestLoading"
             @change="changeChannel"
           >
-            <option v-for="channel in availableChannels" :key="channel" :value="channel">
-              {{ CHANNEL_LABELS[channel] }}
+            <option v-for="channel in availableChannels" :key="channel.id" :value="channel.id">
+              {{ channel.label || channel.id }}
             </option>
           </select>
         </div>
@@ -529,18 +590,15 @@ function handleDownloadError(message: string) {
           <div v-if="selectedModel" class="device-meta" aria-label="设备固件信息">
             <div class="device-meta-row">
               <span class="device-meta-label">设备型号</span>
-              <span class="device-meta-value">
-                <span>{{ selectedModel.display_name }}</span>
-                <code>{{ selectedModel.id }}</code>
-              </span>
+              <span class="device-meta-value">{{ selectedModel.display_name }}</span>
             </div>
-            <div v-if="isSifliModel" class="device-meta-row">
-              <span class="device-meta-label">技术标识</span>
-              <span class="device-meta-value"><code>SF32LB57 · sf32lb57-epd-gyd7n6</code></span>
+            <div v-for="entry in selectedModel.meta ?? []" :key="entry.label" class="device-meta-row">
+              <span class="device-meta-label">{{ entry.label }}</span>
+              <code class="device-meta-value">{{ entry.value }}</code>
             </div>
             <div class="device-meta-row">
               <span class="device-meta-label">固件通道</span>
-              <span class="device-meta-value">{{ CHANNEL_LABELS[selectedChannel] }}</span>
+              <span class="device-meta-value">{{ selectedChannelLabel }}</span>
             </div>
             <div class="device-meta-row">
               <span class="device-meta-label">JustRead 版本</span>
@@ -548,66 +606,47 @@ function handleDownloadError(message: string) {
             </div>
           </div>
 
-          <FlashNotice v-if="selectedModel && !isSifliModel && !manifestLoading && esp32Release && !esp32Release.flash" kind="info">
-            此通道的 {{ esp32Release.version }} 版本暂无匹配的网页刷机包。请选择其他已发布的通道或稍后重试。
+          <FlashNotice v-for="(notice, index) in selectionNotices" :key="index" :kind="notice.kind" :title="notice.title">
+            {{ notice.text }}
           </FlashNotice>
-
-          <template v-if="isSifliModel">
-            <FlashNotice kind="warning" title="完整刷机会清空设备数据">
-              完整刷机将擦除整片 NOR Flash，并写入工厂清单中的全部镜像；设备内的用户数据、设置和蓝牙配对信息会被清除。请保持 USB 连接，刷机期间不要断开设备。
-            </FlashNotice>
-            <p class="flash-description">
-              墨云芯 · X7 Pro 使用 SF32LB57（NOR Flash，板型 sf32lb57-epd-gyd7n6）。请使用桌面版 Chrome 或 Edge，并通过 CH343 USB 串口连接设备。页面会从 justreadpan 动态读取当前通道发布清单，校验完整工厂固件 ZIP 后执行整片擦除、写入和复位；完成后由 SFTool 发送 burn_reset，未确认时通过 CH343 RTS 硬复位。
-            </p>
-          </template>
         </div>
 
         <div class="selection-actions">
-          <template v-if="isSifliModel">
-            <div class="flash-actions">
-              <VPButton
-                :text="connectionLabel"
-                size="big"
-                :disabled="isBusy || connecting || !canFlash || preparing"
-                @click="startFlashing"
-              />
-            </div>
-            <div v-if="downloadLinks.length" class="flash-downloads">
-              <FlashTextLink
-                v-for="link in downloadLinks"
-                :key="link.id"
-                :href="link.url"
-                :filename="link.filename"
-                :title="link.description ?? link.label"
-                @error="handleDownloadError"
-              >
-                {{ link.label }}
-              </FlashTextLink>
-              <p class="flash-hint">
-                启动资源由设备通过 Wi-Fi OOBE 自动下载，不要求在网页中通过串口导入；也可下载系统字体后手动拷贝到 SD 卡。
-              </p>
-            </div>
-            <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-            <p v-if="preparing" role="status">正在准备 SiFli 刷机组件…</p>
-            <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
-            <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
-            <div v-if="prepareError" class="flash-actions">
-              <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
-            </div>
-          </template>
-
-          <template v-else>
-            <div class="flash-actions">
-              <VPButton
-                :text="connectionLabel"
-                size="big"
-                :disabled="isBusy || connecting || !canFlash || preparing"
-                @click="handlePrimaryAction"
-              />
-              <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
-            </div>
-          </template>
-
+          <div v-if="activeAdapter" class="flash-actions">
+            <VPButton
+              :text="connectionLabel"
+              size="big"
+              :disabled="isBusy || connecting || !canFlash || preparing"
+              @click="handlePrimaryAction"
+            />
+            <VPButton
+              v-if="resourceImportCapability"
+              :text="resourceImportCapability.buttonLabel"
+              size="big"
+              theme="alt"
+              :disabled="isBusy || connecting || !manifest"
+              @click="openResourceImport"
+            />
+          </div>
+          <div v-if="downloadLinks.length" class="flash-downloads">
+            <FlashTextLink
+              v-for="link in downloadLinks"
+              :key="link.id"
+              :href="link.url"
+              :filename="link.filename"
+              :title="link.description ?? link.label"
+              @error="handleDownloadError"
+            >
+              {{ link.label }}
+            </FlashTextLink>
+          </div>
+          <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
+          <p v-if="preparing" role="status">{{ preparingText }}</p>
+          <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
+          <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
+          <div v-if="prepareError" class="flash-actions">
+            <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
+          </div>
           <p v-if="manifestLoading" role="status">{{ loadingText }}</p>
         </div>
       </div>
