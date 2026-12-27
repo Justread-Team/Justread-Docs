@@ -110,14 +110,14 @@ async function ensureSifliFlasher() {
   }
   try {
     await sifliFlasherLoad
-    if (!sifliFlasherModule) throw new Error('刷写组件未返回可用模块。')
+    if (!sifliFlasherModule) throw new Error('刷机组件未返回可用模块。')
     return sifliFlasherModule
   } catch (error) {
     if (error instanceof FlashDiagnosticError) throw error
     throw new FlashDiagnosticError(
-      error instanceof Error ? `SiFli 刷写组件加载失败：${error.message}` : 'SiFli 刷写组件加载失败，请刷新页面后重试。',
+      error instanceof Error ? `SiFli 刷机组件加载失败：${error.message}` : 'SiFli 刷机组件加载失败，请刷新页面后重试。',
       `组件地址：${diagnosticUrl(moduleUrl)}\n错误：${errorDescription(error)}`,
-      '加载 SiFli 刷写组件',
+      '加载 SiFli 刷机组件',
     )
   } finally {
     sifliFlasherLoad = null
@@ -364,7 +364,7 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
   for (let index = 1; index < images.length; index += 1) {
     const previous = images[index - 1]
     if (previous.address + previous.data.byteLength > images[index].address) {
-      throw new Error('刷机 ZIP 中的分区地址重叠，已停止刷写。')
+      throw new Error('刷机 ZIP 中的分区地址重叠，已停止写入。')
     }
   }
   return images
@@ -396,7 +396,7 @@ async function resetSifliDevice(connection: SifliSerialConnection) {
 }
 
 function sanitizeFlasherText(value: string) {
-  return value.replace(/烧录/g, '刷写')
+  return value.replace(/烧录/g, '写入')
 }
 
 function createTextSink(onChange?: (text: string) => void): TextSink {
@@ -454,16 +454,16 @@ async function flashSifli(context: PlatformFlashContext): Promise<FlashOutcome> 
   const flasher = sifliFlasherModule
   if (!flasher) {
     throw new FlashDiagnosticError(
-      'SiFli 刷写组件尚未就绪，请等待加载完成后重试。',
-      '错误：刷写组件尚未加载完成。',
-      '准备 SiFli 刷写组件',
+      'SiFli 刷机组件尚未就绪，请等待加载完成后重试。',
+      '错误：刷机组件尚未加载完成。',
+      '准备 SiFli 刷机组件',
     )
   }
   if (!window.isSecureContext || !flasher.SerialConnection.supported()) {
     throw new FlashDiagnosticError(
       '请使用 HTTPS 下桌面版 Chrome 或 Edge。',
       '浏览器错误：secure context or Web Serial API unavailable\n检查：需要 HTTPS 与桌面版 Chrome 或 Edge 的 Web Serial API。',
-      '检查浏览器刷写能力',
+      '检查浏览器刷机能力',
     )
   }
 

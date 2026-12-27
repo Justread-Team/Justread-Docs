@@ -91,7 +91,7 @@ const downloadLinks = computed<DownloadLink[]>(() => sifliRelease.value?.downloa
 const startupResourceLink = computed<DownloadLink | null>(() =>
   esp32Release.value?.downloadLinks.find((link) => link.id === 'startup') ?? null)
 const connectionLabel = computed(() => {
-  if (preparing.value) return '正在准备刷写组件…'
+  if (preparing.value) return '正在准备刷机组件…'
   if (connecting.value) return '正在连接…'
   if (isBusy.value) return '正在刷机…'
   if (isSifliModel.value) return '连接 CH343 并刷机'
@@ -210,8 +210,8 @@ async function preparePlatform() {
   } catch (error) {
     if (activeAdapter.value === adapter) {
       platformReady.value = false
-      prepareError.value = error instanceof Error ? error.message : 'SiFli 刷写组件加载失败，请刷新页面后重试。'
-      prepareErrorDetails.value = diagnosticDetails(error, '加载 SiFli 刷写组件')
+      prepareError.value = error instanceof Error ? error.message : 'SiFli 刷机组件加载失败，请刷新页面后重试。'
+      prepareErrorDetails.value = diagnosticDetails(error, '加载 SiFli 刷机组件')
     }
   } finally {
     if (activeAdapter.value === adapter) preparing.value = false
@@ -324,7 +324,7 @@ async function startFlashing() {
     })
     if (outcome.next === 'resources') {
       resetResourceState()
-      resourceStatus.value = outcome.message ?? '固件已刷写完成。请重新连接设备并导入首次启动资源。'
+      resourceStatus.value = outcome.message ?? '固件写入完成。请重新连接设备并导入首次启动资源。'
       flow.value = 'resources'
     } else {
       warningMessage.value = outcome.warning ?? ''
@@ -550,17 +550,17 @@ function handleDownloadError(message: string) {
             </p>
           </div>
           <FlashNotice v-if="downloadError" kind="error">{{ downloadError }}</FlashNotice>
-          <p v-if="preparing" role="status">正在准备 SiFli 刷写组件…</p>
+          <p v-if="preparing" role="status">正在准备 SiFli 刷机组件…</p>
           <FlashNotice v-if="prepareError" kind="error">{{ prepareError }}</FlashNotice>
           <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
           <div v-if="prepareError" class="flash-actions">
-            <VPButton text="重试加载刷写组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
+            <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
           </div>
         </template>
 
         <template v-else>
           <FlashNotice kind="info">
-            完整刷写会写入 bootloader、分区表、otadata、JustRead 应用和 SPIFFS 系统资源，仅保留 NVS，不执行整片擦除。
+            完整刷机会写入 bootloader、分区表、otadata、JustRead 应用和 SPIFFS 系统资源，仅保留 NVS，不执行整片擦除。
             <template v-if="esp32PartitionSummary">当前为 direct-boot 双 OTA 布局：{{ esp32PartitionSummary }}。</template>
           </FlashNotice>
           <div class="flash-actions">

@@ -386,10 +386,10 @@ async function flashEsp32(context: PlatformFlashContext): Promise<FlashOutcome> 
     await loader.after('custom_reset', false, 'R1|W100|R0')
     reporter.step(ESP32_STEPS.length)
     reporter.progress(100)
-    reporter.status(`${targetFirmwareName}刷写完成。`)
+    reporter.status(`${targetFirmwareName}刷机完成。`)
     return {
       next: 'resources',
-      message: '固件已刷写完成。请重新连接设备并导入首次启动资源。',
+      message: '固件写入完成。请重新连接设备并导入首次启动资源。',
     }
   } finally {
     try { await transport?.disconnect() } catch { /* USB may disconnect after reset. */ }
