@@ -518,6 +518,25 @@ function handleDownloadError(message: string) {
               <code class="device-meta-value">{{ manifestVersion || (manifestLoading ? '读取中…' : '—') }}</code>
             </div>
           </div>
+
+          <div class="flash-actions">
+            <VPButton
+              v-if="isSifliModel"
+              :text="connectionLabel"
+              size="big"
+              :disabled="isBusy || connecting || !canFlash || preparing"
+              @click="startFlashing"
+            />
+            <template v-else>
+              <VPButton
+                :text="connectionLabel"
+                size="big"
+                :disabled="isBusy || connecting || !canFlash || preparing"
+                @click="handlePrimaryAction"
+              />
+              <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
+            </template>
+          </div>
         </div>
 
         <FlashNotice v-if="selectedModel && !isSifliModel && !manifestLoading && esp32Release && !esp32Release.flash" kind="info">
@@ -525,14 +544,6 @@ function handleDownloadError(message: string) {
         </FlashNotice>
 
         <template v-if="isSifliModel">
-          <div class="flash-actions">
-            <VPButton
-              :text="connectionLabel"
-              size="big"
-              :disabled="isBusy || connecting || !canFlash || preparing"
-              @click="startFlashing"
-            />
-          </div>
           <div v-if="downloadLinks.length" class="flash-downloads">
             <FlashTextLink
               v-for="link in downloadLinks"
@@ -551,18 +562,6 @@ function handleDownloadError(message: string) {
           <FlashDiagnostics v-if="prepareErrorDetails" :details="prepareErrorDetails" />
           <div v-if="prepareError" class="flash-actions">
             <VPButton text="重试加载刷机组件" theme="alt" :disabled="preparing" @click="preparePlatform()" />
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="flash-actions">
-            <VPButton
-              :text="connectionLabel"
-              size="big"
-              :disabled="isBusy || connecting || !canFlash || preparing"
-              @click="handlePrimaryAction"
-            />
-            <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
           </div>
         </template>
 

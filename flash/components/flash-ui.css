@@ -45,20 +45,38 @@
 .flash-config-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "fields"
+    "meta"
+    "actions";
   gap: var(--flash-gap-lg);
   align-items: start;
 }
 
-@media (min-width: 720px) {
+@media (min-width: 800px) {
   .flash-config-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(20rem, 1fr) minmax(20rem, 1fr);
+    grid-template-areas:
+      "fields meta"
+      "actions meta";
   }
 }
 
 .selection-fields {
+  grid-area: fields;
   display: grid;
   gap: var(--flash-gap-sm);
   align-content: start;
+  min-width: 0;
+}
+
+.flash-config-grid .device-meta {
+  grid-area: meta;
+  min-width: 0;
+}
+
+.flash-config-grid > .flash-actions {
+  grid-area: actions;
 }
 
 .selection-form select {
