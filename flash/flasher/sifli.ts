@@ -1,11 +1,11 @@
 import { strFromU8, unzipSync } from 'fflate'
 import {
+  RESOURCE_BLOCK_BYTES,
   SIFLI_BAUD_RATE,
   SIFLI_DFU_BOARD,
   SIFLI_DFU_LAYOUT,
   SIFLI_OTA_FORMAT,
-  SIFLI_RESET_PULSE_MS,
-  SIFLI_RESET_SETTLE_MS,
+  SIFLI_USB_FILTERS,
   SIFLI_USB_VENDOR_ID,
 } from './platform'
 import {
@@ -19,6 +19,7 @@ import {
   httpResponseError,
   jsonWithDiagnostics,
 } from './http'
+import { importDeviceResources } from './resources'
 import type {
   CatalogChannel,
   CatalogModel,
@@ -29,6 +30,8 @@ import type {
   OpenListReleaseSource,
   PlatformAdapter,
   PlatformFlashContext,
+  ResourceAsset,
+  ResourceImportOutcome,
   SifliRelease,
 } from './types'
 
@@ -42,8 +45,6 @@ type SifliSerialConnection = {
     filters?: Array<{ usbVendorId: number; usbProductId?: number }>,
   ): Promise<void>
   isOpen(): boolean
-  setDtr(asserted: boolean): Promise<void>
-  setRts(asserted: boolean): Promise<void>
   close(): Promise<void>
 }
 type SifliFlashImage = { file: File; data: Uint8Array; address: number }
@@ -65,7 +66,6 @@ type SifliWebFlasherModule = {
   }
   findImage(files: SifliPackageEntry[], manifestName: string, path: string): SifliPackageEntry | null
   normalizePath(path: string): string
-  softReset(connection: SifliSerialConnection, signal?: AbortSignal): Promise<void>
   flashImages(
     connection: SifliSerialConnection,
     images: SifliFlashImage[],
@@ -76,12 +76,15 @@ type SifliWebFlasherModule = {
   ): Promise<void>
 }
 
+const SIFLI_SYSTEM_FONT_PATH = '/guest/stable/0.1.14/system.ttf'
+const SIFLI_SYSTEM_FONT_BYTES = 10_000_888
+const SIFLI_SYSTEM_FONT_SHA256 = 'fdb57214a4b40d51815d1bd6385cb600e3ac15216e82ad8670145c370b0ef0ed'
 const SIFLI_STEPS = [
   '连接 CH343 USB 串口',
   '下载并校验固件包',
   '连接芯片并擦除 NOR Flash',
   '写入并校验工厂分区',
-  '复位设备',
+  '等待手动开机',
 ]
 
 let sifliFlasherModule: SifliWebFlasherModule | null = null
@@ -304,11 +307,13 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
 
   const driverPath = model.resources?.driver
   const startupPath = model.resources?.startup
-  const [otaUrl, webUrl, driverUrl, startupUrl] = await Promise.all([
+  const systemFontPath = SIFLI_SYSTEM_FONT_PATH
+  const [otaUrl, webUrl, driverUrl, startupUrl, systemFontUrl] = await Promise.all([
     resolveSifliOpenListUrl(otaAsset.path, 'OTA 更新包', source, otaAsset.bytes),
     resolveSifliOpenListUrl(webAsset.path, '完整工厂固件包', source, webAsset.bytes),
     driverPath ? resolveSifliResourceUrl(source, driverPath, 'CH343 / CH34x Windows 驱动') : Promise.resolve(null),
     startupPath ? resolveSifliResourceUrl(source, startupPath, '启动资源') : Promise.resolve(null),
+    resolveSifliOpenListUrl(systemFontPath, '系统字体', source, SIFLI_SYSTEM_FONT_BYTES),
   ])
 
   const otaFilename = `${model.id}-${release.version}-ota.zip`
@@ -324,6 +329,14 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
     url: webUrl,
     bytes: webAsset.bytes,
     sha256: webAsset.sha256.toLowerCase(),
+  }
+  const systemFont: ResourceAsset = {
+    label: 'JustRead 系统字体',
+    url: systemFontUrl,
+    bytes: SIFLI_SYSTEM_FONT_BYTES,
+    sha256: SIFLI_SYSTEM_FONT_SHA256,
+    blockBytes: RESOURCE_BLOCK_BYTES,
+    filename: resourceFilename(systemFontPath),
   }
   const downloadLinks: DownloadLink[] = [{
     id: 'ota',
@@ -357,6 +370,7 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
     version: release.version,
     otaPackage,
     webFlashPackage,
+    resources: { systemFont },
     downloadLinks,
   }
 }
@@ -416,31 +430,6 @@ function parseSifliPackage(data: Uint8Array, flasher: SifliWebFlasherModule) {
     }
   }
   return images
-}
-
-function waitForSifliReset(milliseconds: number) {
-  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds))
-}
-
-async function resetSifliDevice(connection: SifliSerialConnection) {
-  let rtsAsserted = false
-  try {
-    // Release BOOT first, then pulse RTS# to power-cycle/reset the LB57 board.
-    await connection.setDtr(false)
-    await connection.setRts(false)
-    await waitForSifliReset(50)
-    await connection.setRts(true)
-    rtsAsserted = true
-    await waitForSifliReset(SIFLI_RESET_PULSE_MS)
-    await connection.setRts(false)
-    rtsAsserted = false
-    await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
-  } catch (error) {
-    if (rtsAsserted) {
-      try { await connection.setRts(false) } catch { /* keep the original reset error */ }
-    }
-    throw error
-  }
 }
 
 function sanitizeFlasherText(value: string) {
@@ -595,38 +584,20 @@ async function flashSifli(context: PlatformFlashContext): Promise<FlashOutcome> 
       true,
     )
 
-    phase = '复位设备'
+    phase = '等待手动开机'
     reporter.step(4)
-    reporter.status('整片 NOR 已擦除并写入全部工厂分区，正在发送 SFTool burn_reset…')
-    reporter.log('发送 SFTool burn_reset 软件复位命令…')
-    let warning = ''
-    try {
-      await flasher.softReset(serialConnection)
-      await waitForSifliReset(SIFLI_RESET_SETTLE_MS)
-      reporter.status('完整刷机完成，SFTool 已确认 burn_reset 复位命令。')
-      reporter.log('SFTool burn_reset 已确认，等待设备启动完成。')
-    } catch (softResetError) {
-      const softResetMessage = softResetError instanceof Error ? softResetError.message : '未收到 burn_reset 确认'
-      reporter.log(`软件复位无确认：${softResetMessage}`)
-      reporter.log('改用 CH343 RTS 硬复位…')
-      reporter.status('软件复位未确认，正在释放 BOOT 并通过 CH343 RTS 硬复位…')
-      try {
-        await resetSifliDevice(serialConnection)
-        reporter.status('完整刷机完成，已通过 CH343 RTS 发送硬复位信号。')
-        reporter.log('RTS 硬复位信号已发送，等待设备启动完成。')
-      } catch (hardwareResetError) {
-        const hardwareResetMessage = hardwareResetError instanceof Error ? hardwareResetError.message : 'RTS/DTR 控制线操作失败'
-        reporter.status('完整固件已写入并校验，但未能自动复位，请手动复位或重新上电。')
-        reporter.log(`RTS 硬复位失败：${hardwareResetMessage}`)
-        warning = `固件已完整写入并校验，但 SFTool 复位失败：${softResetMessage}；CH343 RTS 复位失败：${hardwareResetMessage}。请保持设备连接并手动复位或重新上电。`
-      }
-    }
+    reporter.status('完整工厂固件已写入并校验，等待手动开机。')
+    reporter.log('完整刷写完成；页面未发送复位命令。请长按电源键 10 秒开机。')
     reporter.step(SIFLI_STEPS.length)
     reporter.progress(100)
     return {
       next: 'complete' as const,
-      message: warning ? '完整固件已写入并校验，但未能自动复位。' : '完整刷机完成。',
-      warning,
+      message: '完整工厂固件已写入并校验，等待手动开机。',
+      completionDialog: {
+        title: '完整刷写完成',
+        details: '长按 10 秒电源键以开机。',
+        confirmLabel: '知道了',
+      },
     }
   } catch (error) {
     if (error instanceof FlashCancelledError) throw error
@@ -650,6 +621,17 @@ async function flashSifli(context: PlatformFlashContext): Promise<FlashOutcome> 
   }
 }
 
+async function importSifliResources(context: PlatformFlashContext): Promise<ResourceImportOutcome> {
+  const { model } = context
+  if (context.release.kind !== 'sifli') throw new Error(`当前发布清单不是 ${model.display_name} 发布清单。`)
+  return importDeviceResources(context, {
+    filters: SIFLI_USB_FILTERS,
+    baudRate: SIFLI_BAUD_RATE,
+    acceptPort: (info) => info.usbVendorId === SIFLI_USB_VENDOR_ID,
+    wrongPortMessage: '请选择墨云芯 CH343 USB 串口。',
+  })
+}
+
 export const sifliAdapter: PlatformAdapter = {
   platform: 'sifli',
   capabilities: {
@@ -662,6 +644,22 @@ export const sifliAdapter: PlatformAdapter = {
     loadingText: (model) => `正在读取 ${model.display_name} 发布清单…`,
     preparingText: '正在准备 SiFli 刷机组件…',
     downloadLinks: (release) => release.kind === 'sifli' ? release.downloadLinks : [],
+    resourceImport: {
+      buttonLabel: '资源导入',
+      title: '导入墨云芯系统资源',
+      completedTitle: '墨云芯系统资源已就绪',
+      description: '请先插入 SD 卡并长按电源键 10 秒开机，等待 JustRead 启动后，通过 CH343 USB 串口导入系统字体。',
+      startupLinkId: 'startup',
+      linkLabel: '下载启动资源',
+      actionLabel: '通过 USB 导入资源',
+      busyLabel: '正在导入…',
+      progressLabel: '系统字体导入',
+      completionText(result) {
+        if (result === 'already') return '墨云芯已检测到有效系统字体。请继续在设备屏幕完成首次启动，或返回固件选择。'
+        if (result === 'not-needed') return '设备当前不需要导入系统资源。'
+        return '系统字体已写入墨云芯 SD 卡并通过设备校验。请继续在设备屏幕完成首次启动。'
+      },
+    },
     isChannelAvailable: (_model, channel) => typeof channel.release === 'string' && channel.release.trim().length > 0,
     canFlash: (release) => release.kind === 'sifli' && Boolean(release.webFlashPackage),
   },
@@ -670,6 +668,7 @@ export const sifliAdapter: PlatformAdapter = {
   },
   loadRelease: (model, channel) => loadSifliRelease(model, channel),
   flash: flashSifli,
+  importResources: importSifliResources,
   async dispose() {
     if (activeSifliConnection) {
       try { await activeSifliConnection.close() } catch { /* ignore teardown failure */ }

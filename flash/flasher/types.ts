@@ -95,6 +95,7 @@ export type SifliRelease = {
   version: string
   otaPackage: FirmwareAsset
   webFlashPackage: FirmwareAsset
+  resources: { systemFont?: ResourceAsset }
   downloadLinks: DownloadLink[]
 }
 export type FlashRelease = Esp32Release | SifliRelease
@@ -153,10 +154,16 @@ export interface PlatformFlashContext {
   confirm(details: string): Promise<boolean>
   onDeviceReleased?(...args: []): void
 }
+export type FlashCompletionDialog = {
+  title: string
+  details: string
+  confirmLabel?: string
+}
 export type FlashOutcome = {
   next: 'complete' | 'resources'
   message?: string
   warning?: string
+  completionDialog?: FlashCompletionDialog
 }
 export interface PlatformAdapter {
   platform: string

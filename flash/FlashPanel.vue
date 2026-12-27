@@ -15,6 +15,7 @@ import type {
   CatalogChannel,
   CatalogModel,
   DownloadLink,
+  FlashCompletionDialog,
   FlashRelease,
   FlashReporter,
   PlatformAdapter,
@@ -74,6 +75,7 @@ const resourceError = ref('')
 const resourceResult = ref<ResourceImportResult | ''>('')
 const confirmOpen = ref(false)
 const confirmDetails = ref('')
+const completionDialog = ref<FlashCompletionDialog | null>(null)
 const deviceImageLoaded = ref(false)
 const deviceImageFailed = ref(false)
 let confirmResolver: ((confirmed: boolean) => void) | null = null
@@ -131,7 +133,7 @@ const selectionNotices = computed<PlatformNotice[]>(() => {
 const resourceImportCapability = computed(() => activeAdapter.value?.capabilities.resourceImport ?? null)
 const canImportResources = computed(() => Boolean(resourceImportCapability.value
   && activeAdapter.value?.importResources
-  && manifest.value))
+  && manifest.value?.resources?.systemFont))
 const startupResourceLink = computed<DownloadLink | null>(() => {
   const capability = resourceImportCapability.value
   if (!capability) return null
@@ -187,6 +189,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   settleConfirmation(false)
+  completionDialog.value = null
   void activeAdapter.value?.dispose?.()
 })
 
@@ -368,7 +371,7 @@ function settleConfirmation(confirmed: boolean) {
 async function connectDevice() {
   const model = selectedModel.value
   const adapter = activeAdapter.value
-  if (connecting.value || isBusy.value || !model || !adapter.connectDevice) return
+  if (connecting.value || isBusy.value || !model || !adapter?.connectDevice) return
   errorMessage.value = ''
   errorDetails.value = ''
   connecting.value = true
@@ -398,6 +401,7 @@ async function startFlashing() {
   if (isBusy.value || connecting.value || !model || !release || !channelDecl || !adapter || !canFlash.value) return
   pendingFirmwareName.value = `${model.display_name} · JustRead ${release.version}`
   isBusy.value = true
+  completionDialog.value = null
   clearTransientMessages()
   resetProgressState()
   flow.value = 'flashing'
@@ -418,6 +422,7 @@ async function startFlashing() {
     } else {
       warningMessage.value = outcome.warning ?? ''
       status.value = outcome.message ?? status.value
+      completionDialog.value = outcome.completionDialog ?? null
       flow.value = 'complete'
     }
   } catch (error) {
@@ -437,15 +442,17 @@ async function startFlashing() {
 function returnToSelection() {
   if (isBusy.value) return
   flow.value = 'selection'
+  completionDialog.value = null
   clearTransientMessages()
   resetProgressState()
   resetResourceState()
 }
 
 function openResourceImport() {
-  if (isBusy.value || connecting.value || !resourceImportCapability.value || !manifest.value) return
+  if (isBusy.value || connecting.value || !canImportResources.value) return
   selectedDevice.value = null
   flow.value = 'resources'
+  completionDialog.value = null
   resetResourceState()
   resetProgressState()
   clearTransientMessages()
@@ -457,7 +464,7 @@ async function startResourceImport() {
   const channelDecl = selectedChannelDecl.value
   const adapter = activeAdapter.value
   if (isBusy.value || !model || !channelDecl || !release || !adapter?.importResources
-      || !adapter.capabilities.resourceImport) return
+      || !adapter.capabilities.resourceImport || !canImportResources.value) return
   isBusy.value = true
   flow.value = 'resource_importing'
   resourceStatus.value = '连接设备…'
@@ -518,8 +525,44 @@ function handleDownloadError(message: string) {
         </template>
       </div>
 
-      <div v-if="showResourceView" class="selection-form">
-        <template v-if="resourceImportCapability">
+      <div v-if="showResourceView" class="selection-form flash-selection">
+        <div class="selection-controls">
+          <div class="selection-field">
+            <label class="field-label" for="device-model">设备型号</label>
+            <select id="device-model" :value="selectedModelId" disabled>
+              <option v-for="device in models" :key="device.id" :value="device.id">
+                {{ device.display_name }}
+              </option>
+            </select>
+          </div>
+
+          <img
+            v-if="selectedModel?.image && !deviceImageFailed"
+            :key="selectedModel.image"
+            :src="selectedModel.image"
+            :alt="selectedModel.display_name"
+            width="220"
+            height="280"
+            class="selection-device-image"
+            :class="{ 'is-loaded': deviceImageLoaded }"
+            @load="handleDeviceImageLoad"
+            @error="handleDeviceImageError"
+          />
+          <svg
+            v-else
+            class="selection-device-svg"
+            width="220"
+            height="280"
+            viewBox="50 36 143.5 220"
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label="设备示意图"
+            xmlns="http://www.w3.org/2000/svg"
+            v-html="devicePlaceholderSvg"
+          ></svg>
+        </div>
+
+        <div v-if="resourceImportCapability" class="selection-details">
           <p class="flash-section-title">{{ flow === 'resource_complete' ? resourceImportCapability.completedTitle : resourceImportCapability.title }}</p>
           <template v-if="flow === 'resource_complete'">
             <p>{{ resourceCompletionText }}</p>
@@ -560,7 +603,7 @@ function handleDownloadError(message: string) {
           <div class="flash-actions">
             <VPButton text="返回设备选择" theme="alt" :disabled="isBusy" @click="returnToSelection" />
           </div>
-        </template>
+        </div>
       </div>
 
       <div v-else-if="showProgressView" class="flash-progress">
@@ -686,7 +729,7 @@ function handleDownloadError(message: string) {
                 :text="resourceImportCapability.buttonLabel"
                 size="big"
                 theme="alt"
-                :disabled="isBusy || connecting || !manifest || manifestLoading"
+                :disabled="isBusy || connecting || !canImportResources || manifestLoading"
                 @click="openResourceImport"
               />
             </div>
@@ -718,6 +761,16 @@ function handleDownloadError(message: string) {
       :details="confirmDetails"
       @confirm="settleConfirmation(true)"
       @cancel="settleConfirmation(false)"
+    />
+    <FlashConfirmDialog
+      :open="Boolean(completionDialog)"
+      :title="completionDialog?.title ?? ''"
+      :details="completionDialog?.details ?? ''"
+      :confirm-text="completionDialog?.confirmLabel ?? '知道了'"
+      :show-cancel="false"
+      title-id="flash-completion-title"
+      @confirm="completionDialog = null"
+      @cancel="completionDialog = null"
     />
   </main>
 </template>
