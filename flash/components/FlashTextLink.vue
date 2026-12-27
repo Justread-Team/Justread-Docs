@@ -6,10 +6,8 @@ const props = withDefaults(defineProps<{
   filename?: string
   title?: string
   disabled?: boolean
-  variant?: 'link' | 'button'
 }>(), {
   disabled: false,
-  variant: 'link',
 })
 
 const emit = defineEmits<{ error: [message: string] }>()
@@ -50,7 +48,6 @@ function handleClick(event: MouseEvent) {
 <template>
   <a
     class="flash-text-link no-icon"
-    :class="{ 'is-button': variant === 'button' }"
     :href="href"
     :download="downloadName || undefined"
     :title="title"

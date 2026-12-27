@@ -570,16 +570,8 @@ function handleDownloadError(message: string) {
           </template>
           <template v-else>
             <p>{{ resourceImportCapability.description }}</p>
-            <VPButton
-              v-if="canImportResources"
-              :text="isBusy ? resourceImportCapability.busyLabel : resourceImportCapability.actionLabel"
-              size="big"
-              :disabled="isBusy"
-              @click="startResourceImport"
-            />
             <FlashTextLink
               v-if="startupResourceLink"
-              variant="button"
               :href="startupResourceLink.url"
               :filename="startupResourceLink.filename"
               :title="startupResourceLink.description"
@@ -587,6 +579,13 @@ function handleDownloadError(message: string) {
             >
               {{ resourceImportCapability.linkLabel }}
             </FlashTextLink>
+            <VPButton
+              v-if="canImportResources"
+              :text="isBusy ? resourceImportCapability.busyLabel : resourceImportCapability.actionLabel"
+              size="big"
+              :disabled="isBusy"
+              @click="startResourceImport"
+            />
           </template>
           <div v-if="resourceStatus" class="step-row">
             <LoaderCircle v-if="isBusy" class="step-icon spinning" aria-hidden="true" />
