@@ -1,6 +1,6 @@
 # 设计规范总览
 
-本组文档整理 JustRead 在 Read Pico 上的系统界面、Mini App 与首页小组件目标设计。内容来自 v0.2.1 设计草案和 v0.2 Skill 入口草案，按查询主题拆分，保留必须、建议与待验证的区别。当前设备页面由 C UI 实现，扩展方式是 SD 卡 Lua 插件；Mini App 和系统组件 SDK 仍是拟议接口。
+本组文档整理 JustRead 在小纸 Pico 上的系统界面、Mini App 与首页小组件目标设计。内容来自 v0.2.1 设计草案和 v0.2 Skill 入口草案，按查询主题拆分，保留必须、建议与待验证的区别。当前设备页面由 C UI 实现，扩展方式是 SD 卡 Lua 插件；Mini App 和系统组件 SDK 仍是拟议接口。
 
 先读[范围与原则](/design/principles-and-scope)和[设备与单位](/design/device-and-units)，再按任务查阅。设计已写成规则，不代表系统组件、SDK或固件行为已经实现。
 
