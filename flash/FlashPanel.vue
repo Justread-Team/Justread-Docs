@@ -24,16 +24,16 @@ import type {
 } from './flasher/types'
 
 const devicePlaceholderSvg = `
-  <rect x="4" y="4" width="212" height="272" rx="26" fill="#e9edf2" stroke="#aeb6c0" stroke-width="4" />
-  <rect x="22" y="28" width="176" height="206" rx="10" fill="#f8f9fb" stroke="#c5ccd5" stroke-width="3" />
-  <rect x="44" y="56" width="92" height="9" rx="4.5" fill="#d3d8df" />
-  <rect x="44" y="86" width="128" height="7" rx="3.5" fill="#dde1e6" />
-  <rect x="44" y="106" width="112" height="7" rx="3.5" fill="#dde1e6" />
-  <rect x="44" y="126" width="124" height="7" rx="3.5" fill="#dde1e6" />
-  <rect x="44" y="146" width="88" height="7" rx="3.5" fill="#dde1e6" />
-  <rect x="210" y="84" width="6" height="34" rx="3" fill="#b3bbc5" />
-  <rect x="210" y="130" width="6" height="48" rx="3" fill="#b3bbc5" />
-  <circle cx="110" cy="252" r="9" fill="#d5dae0" stroke="#b3bbc5" stroke-width="3" />
+  <rect x="52" y="38" width="136" height="216" rx="20" fill="#e9edf2" stroke="#aeb6c0" stroke-width="3" />
+  <rect x="68" y="58" width="104" height="148" rx="7" fill="#f8f9fb" stroke="#c5ccd5" stroke-width="2" />
+  <rect x="82" y="78" width="48" height="5" rx="2.5" fill="#d3d8df" />
+  <rect x="82" y="95" width="76" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="107" width="68" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="119" width="74" height="4" rx="2" fill="#dde1e6" />
+  <rect x="82" y="131" width="52" height="4" rx="2" fill="#dde1e6" />
+  <rect x="188" y="86" width="5" height="24" rx="2.5" fill="#b3bbc5" />
+  <rect x="188" y="120" width="5" height="36" rx="2.5" fill="#b3bbc5" />
+  <circle cx="120" cy="230" r="9" fill="#d5dae0" stroke="#b3bbc5" stroke-width="2" />
 `
 
 type ViewState =
@@ -613,7 +613,7 @@ function handleDownloadError(message: string) {
             class="selection-device-svg"
             width="220"
             height="280"
-            viewBox="0 0 220 280"
+            viewBox="50 36 143.5 220"
             preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label="设备示意图"
