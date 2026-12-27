@@ -17,7 +17,7 @@
   width: 100%;
   margin-inline: auto;
   align-content: start;
-  justify-items: center;
+  justify-items: stretch;
   padding: max(2rem, env(safe-area-inset-top))
     max(1.5rem, env(safe-area-inset-right))
     max(2rem, env(safe-area-inset-bottom))
@@ -31,7 +31,7 @@
 .flash-panel {
   box-sizing: border-box;
   display: grid;
-  width: min(100%, 28rem);
+  width: 100%;
   gap: var(--flash-gap-lg);
   padding: var(--flash-panel-padding);
   text-align: left;
@@ -179,11 +179,22 @@
   margin-bottom: 0;
 }
 
-.flash-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.flash-top-notices {
+  display: grid;
   gap: var(--flash-gap-sm);
+}
+
+.flash-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: stretch;
+  width: 100%;
+  gap: var(--flash-gap-sm);
+}
+
+.flash-actions > * {
+  width: 100%;
+  min-width: 0;
 }
 
 .flash-downloads {
@@ -430,6 +441,10 @@
 
   .selection-form select {
     min-height: 2.75rem;
+  }
+
+  .flash-actions {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .flash-log,

@@ -97,19 +97,6 @@ const connectionLabel = computed(() => {
   if (isSifliModel.value) return '连接 CH343 并刷机'
   return selectedDevice.value ? '开始刷机' : '连接设备'
 })
-const esp32PartitionSummary = computed(() => {
-  const partitions = selectedModel.value?.flash?.partitions
-  if (!partitions) return ''
-  const entries: Array<[string, number | undefined]> = [
-    ['otadata', partitions.ota_data],
-    ['application', partitions.application],
-    ['spiffs', partitions.spiffs],
-  ]
-  return entries
-    .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
-    .map(([label, address]) => `${label} 0x${address.toString(16)}`)
-    .join('、')
-})
 const resourceCompletionText = computed(() => {
   if (resourceResult.value === 'already') return '设备已有有效系统字体，请继续在设备屏幕完成首次启动引导。'
   if (resourceResult.value === 'not-needed') return '设备当前不需要导入首次启动资源。'
@@ -158,7 +145,7 @@ async function initialize() {
     catalogWarningDetails.value = result.warningDetails ?? ''
   } catch (error) {
     models.value = [ESP32_FALLBACK_MODEL, SIFLI_MODEL]
-    catalogWarning.value = 'Cloud 型号清单不可用，已使用内置设备配置。'
+    catalogWarning.value = '无法读取在线设备清单，已使用内置配置。'
     catalogWarningDetails.value = diagnosticDetails(error, '读取 Cloud 设备型号清单')
   }
   if (!models.value.some((model) => model.id === selectedModelId.value)) {
@@ -185,7 +172,7 @@ async function loadManifest() {
     manifest.value = release
   } catch (error) {
     if (request !== manifestRequest) return
-    manifestError.value = error instanceof Error ? error.message : '刷机信息加载失败，请稍后刷新重试。'
+    manifestError.value = '刷机信息加载失败，请检查网络连接后刷新重试。'
     const phase = model.programmer === 'sifli-sftool' ? '读取墨云芯 · X7 Pro 发布清单' : '加载设备发布信息'
     manifestErrorDetails.value = diagnosticDetails(error, phase)
   } finally {
@@ -408,6 +395,23 @@ function handleDownloadError(message: string) {
   <main class="flash-page">
     <h1>在线刷机</h1>
     <section class="flash-panel">
+      <div
+        v-if="!showResourceView && !showProgressView && (manifestError || catalogWarning || errorMessage)"
+        class="flash-top-notices"
+      >
+        <template v-if="manifestError">
+          <FlashNotice kind="error">{{ manifestError }}</FlashNotice>
+          <FlashDiagnostics v-if="manifestErrorDetails" :details="manifestErrorDetails" />
+        </template>
+        <template v-else-if="catalogWarning">
+          <FlashNotice kind="warning">{{ catalogWarning }}</FlashNotice>
+          <FlashDiagnostics v-if="catalogWarningDetails" :details="catalogWarningDetails" />
+        </template>
+        <template v-if="errorMessage">
+          <FlashNotice kind="error">{{ errorMessage }}</FlashNotice>
+          <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
+        </template>
+      </div>
       <div v-if="showResourceView" class="selection-form">
         <p class="flash-section-title">{{ flow === 'resource_complete' ? '首次启动资源已就绪' : '导入首次启动资源' }}</p>
         <template v-if="flow === 'resource_complete'">
@@ -478,9 +482,6 @@ function handleDownloadError(message: string) {
       </div>
 
       <div v-else class="selection-form">
-        <FlashNotice v-if="catalogWarning" kind="info">{{ catalogWarning }}</FlashNotice>
-        <FlashDiagnostics v-if="catalogWarningDetails" :details="catalogWarningDetails" />
-
         <label class="field-label" for="device-model">设备型号</label>
         <select id="device-model" :value="selectedModelId" :disabled="isBusy || connecting || manifestLoading" @change="changeModel">
           <option v-for="device in models" :key="device.id" :value="device.id">
@@ -559,10 +560,6 @@ function handleDownloadError(message: string) {
         </template>
 
         <template v-else>
-          <FlashNotice kind="info">
-            完整刷机会写入 bootloader、分区表、otadata、JustRead 应用和 SPIFFS 系统资源，仅保留 NVS，不执行整片擦除。
-            <template v-if="esp32PartitionSummary">当前为 direct-boot 双 OTA 布局：{{ esp32PartitionSummary }}。</template>
-          </FlashNotice>
           <div class="flash-actions">
             <VPButton
               :text="connectionLabel"
@@ -570,15 +567,11 @@ function handleDownloadError(message: string) {
               :disabled="isBusy || connecting || !canFlash || preparing"
               @click="handlePrimaryAction"
             />
-            <VPButton text="资源导入" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
+            <VPButton text="资源导入" size="big" theme="alt" :disabled="isBusy || connecting || !manifest" @click="openResourceImport" />
           </div>
         </template>
 
         <p v-if="manifestLoading" role="status">{{ loadingText }}</p>
-        <FlashNotice v-if="manifestError" kind="error">{{ manifestError }}</FlashNotice>
-        <FlashDiagnostics v-if="manifestErrorDetails" :details="manifestErrorDetails" />
-        <FlashNotice v-if="errorMessage" kind="error">{{ errorMessage }}</FlashNotice>
-        <FlashDiagnostics v-if="errorDetails" :details="errorDetails" />
       </div>
     </section>
 
