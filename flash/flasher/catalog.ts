@@ -70,7 +70,7 @@ export async function loadDeviceCatalog(): Promise<CatalogResult> {
     }
     cloudModels = loadedModels.filter((model) => !isSifliCatalogModel(model))
   } catch (error) {
-    warning = 'Cloud 型号清单不可用，已使用内置设备配置。'
+    warning = '无法读取在线设备清单，已使用内置配置。'
     warningDetails = diagnosticDetails(error, '读取 Cloud 设备型号清单')
   }
 
