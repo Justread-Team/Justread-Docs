@@ -389,7 +389,7 @@ export const esp32Adapter: PlatformAdapter = {
       completedTitle: '首次启动资源已就绪',
       description: '首次启动需要系统字体等系统资源。请插入设备 SD 卡并通过 USB 连接设备；设备也支持通过 Wi-Fi OOBE 自动下载启动资源，无需在网页中通过串口导入。',
       startupLinkId: 'startup',
-      linkLabel: '下载启动资源',
+      linkLabel: '手动下载资源',
       actionLabel: '通过 USB 导入资源',
       busyLabel: '正在导入…',
       progressLabel: '系统字体导入',

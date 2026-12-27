@@ -11,7 +11,7 @@
 - `flash/flasher/`：
   - `catalog.ts`：读取并校验 `https://cdn.xmoa.smn.icu/downloads/catalog.json`（`cache: 'no-store'`），校验 `schema_version === 2`、`updated_at`、models/channels/platform、路径与 adapter 配置等；失败直接抛错，无内置回退。
   - `registry.ts`：`platform` 到适配器的注册表（`esp32` → `esp32Adapter`，`sifli` → `sifliAdapter`）；未知 `platform` 返回 `null`，页面显示不支持错误。
-  - `esp32.ts`：ESP32 适配器（`esptool-js` 写入、Web Serial 连接、manifest 校验、按钮/链接/提示/loading 文案能力）；资源导入协议复用 `resources.ts`；`loadEsp32Release` 生成 `startup`（优先 `release.system_font`，否则 `model.resources.startup`）与可选 `full-flash`（`channel.full_flash`）下载链接，资源导入视图通过 `startupLinkId` 匹配 `startup` 链接并用 `linkLabel` 显示“下载启动资源”。
+  - `esp32.ts`：ESP32 适配器（`esptool-js` 写入、Web Serial 连接、manifest 校验、按钮/链接/提示/loading 文案能力）；资源导入协议复用 `resources.ts`；`loadEsp32Release` 生成 `startup`（优先 `release.system_font`，否则 `model.resources.startup`）与可选 `full-flash`（`channel.full_flash`）下载链接，资源导入视图通过 `startupLinkId` 匹配 `startup` 链接并用 `linkLabel` 显示“手动下载资源”；选择页过滤 `startup` 链接。
   - `sifli.ts`：思澈 SiFli 适配器（vendor wasm 刷机组件、OpenList 发布清单解析、完整固件 ZIP 校验与写入、完成后不自动复位并提示长按电源键 10 秒手动开机、CH343 系统字体资源导入能力声明）；其中 `sifliSerialErrorMessage`/`sifliPortDiagnostic` 是思澈串口错误处理的一部分，保留 CH343 串口占用/断开/驱动、已打开（InvalidStateError）、权限拒绝（SecurityError）的中文提示，打开失败时状态为“打开所选 CH343 USB 串口失败。”，诊断附带选中串口 USB VID:PID。
   - `resources.ts`：ESP32 与 SiFli 共用的 Web Serial 系统字体资源导入协议（`jr resources status`/`begin`、分块写入、`JR_UPLOAD_ACK`/`JR_UPLOAD_DONE` 校验、超时与错误诊断）；按平台传入 USB 过滤与波特率（ESP32 115200；SiFli CH343 1,000,000）。
   - `http.ts`：请求诊断、Cloud 路径校验、SHA-256/MD5、带大小/摘要校验的资源下载。
@@ -56,7 +56,7 @@
   - `release`（SiFli）：相对 `adapter_config.release_source.root` 的 OpenList 发布清单路径（如 `/stable/release.json`）；只有非空字符串才算可用通道。
 - `resources`（可选）：
   - `driver`：SiFli 的 CH343/CH34x 驱动路径，可为 OpenList root 内路径或 `/downloads/...` Cloud 路径。
-  - `startup`：启动资源路径，可为 `/downloads/...` Cloud 路径或 OpenList root 内路径；ESP32 的 `resources.startup` 是启动资源下载链接的兜底来源（当 release manifest 未提供 `system_font` 时使用），SiFli 的 `resources.startup` 用于其“下载启动资源”链接。
+  - `startup`：启动资源路径，可为 `/downloads/...` Cloud 路径或 OpenList root 内路径；ESP32 的 `resources.startup` 是资源导入页启动资源下载按钮的兜底来源（当 release manifest 未提供 `system_font` 时使用），SiFli 的 `resources.startup` 用于其资源导入页“手动下载资源”按钮。
 
 通道选择规则：
 
@@ -74,7 +74,7 @@
 - `release_manifest`：对应通道的 release manifest（如 `/downloads/<model-id>/ota/<channel>/release.json`），其中声明 `model_id`、`channel`、`version`、`firmware` 的 `path`/`bytes`/`sha256`；需要网页 USB 资源导入时可附带 `system_font`（`path`/`bytes`/`sha256`，Cloud 路径）。
 - `web_flash_manifest`：`web-flash/<channel>/<version>/manifest.json` 的 Cloud 路径；不可用时为 `null`。
 - `full_flash`（可选）：完整刷机包 Cloud 路径或 `null`；非空时在选择页右栏生成“下载完整刷机包”链接。
-- 模型级 `resources.startup`（可选）：Cloud 启动资源路径，作为“手动下载资源”链接的兜底来源；若 release manifest 有 `system_font`，`startup` 链接优先使用 `system_font`。选择页的启动资源链接显示“手动下载资源”，资源导入视图仍显示“下载启动资源”（两者共用 `id: "startup"` / `startupLinkId`）。
+- 模型级 `resources.startup`（可选）：Cloud 启动资源路径，作为资源导入页“手动下载资源”按钮的兜底来源；若 release manifest 有 `system_font`，`startup` 链接优先使用 `system_font`。选择页不显示启动资源链接，资源导入视图以紧凑次要按钮显示“手动下载资源”（两者共用 `id: "startup"` / `startupLinkId`）。
 - 模型级 `image`（可选）：设备图 HTTPS URL；提供时左栏展示图片，缺失或加载失败时使用内联 SVG 占位。
 
 发布 `web-flash/<channel>/<version>/manifest.json` 及对应 bin 文件：
@@ -136,7 +136,7 @@
 - 标题与对齐/间距：`.flash-page > h1` 使用 `padding-inline: var(--flash-panel-padding)` 与 `.flash-panel` 内表单左右边缘对齐，639px 以下两者 `padding-inline` 都为 0；页面保持 1024px 最大宽度与对称留白。
 - 响应式：800px 以下 `.flash-selection` 单列堆叠，左栏（型号下拉 + 固定尺寸设备图）在上、右栏内容在下；639px 以下保持现有 padding 0/16px 边距与容器最大宽度策略，移动端无横向溢出。
 - 页脚：`flash/index.md` frontmatter 设置 `lastUpdated: false`，同时 `flash-ui.css` 隐藏 `.flash-layout .VPDocFooter`，flash 页不显示“最后更新于”。
-- 链接：`.flash-text-link` 在默认、hover、active、focus-visible 状态均为 `text-decoration: none`，只用颜色变化表现可点击。ESP32 选择页链接顺序为“手动下载资源”“下载完整刷机包”；墨云芯为 OTA/启动资源/驱动，均在右栏操作区左对齐展示。
+- 链接：`FlashTextLink` 直接使用原生 `<a href download>` 同步触发浏览器下载，不拦截点击也不使用异步 `fetch` 转 blob；跨域时 `download` 文件名可能由 URL 或服务端 `Content-Disposition` 决定。`.flash-text-link` 在默认、hover、active、focus-visible 状态均为 `text-decoration: none`，只用颜色变化表现可点击。ESP32 选择页只有“下载完整刷机包”；墨云芯为 OTA/驱动，均在右栏操作区左对齐展示；资源导入页的“手动下载资源”为紧凑次要按钮（`.flash-text-link.is-button`），不是下划线文字链接。
 - 宽度与响应式：保持 `.vitepress/theme/custom.css` 的 1024px `.flash-layout` 规则以及 `flash-ui.css` 的响应式网格；不要恢复已删除的未授权说明/警告/提示文案。
 - 不要重新引入前端硬编码设备名称、分区地址、发布源 URL、启动资源地址、驱动地址或通道枚举，也不要引入静默 fallback；清单失败必须显示错误与重试入口并保留折叠诊断。
 - 修改服务器 `catalog.json` 时要先备份并原子写入（临时文件 + rename），并保持 `/downloads/catalog.json` 的 CORS 响应；Origin 允许列表由 reader-cloud nginx 维护，不要改 nginx 配置来绕过页面校验。
@@ -147,12 +147,12 @@
   - `pnpm docs:build`
   - `git diff --check`
 - 本地预览 `http://100.88.0.100:4173/flash/` 检查（建议 1440/1600 与 390 宽度）：
-  - 小纸 Pico：左栏 `.selection-controls` DOM 中只有设备型号 `.selection-field` 与直接的 `img.selection-device-image`/`svg.selection-device-svg`（无 `.selection-device-media` 包裹），浅色模式 `.selection-controls` 背景为 `rgb(249, 249, 249)`（`html.dark` 下由 `.dark .flash-page` 覆盖为区别于页面背景的低对比深灰）、内部 select 为页面底色；图片固定 `220 × 280px`，`catalog.image` PNG 加载成功（`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本 `0.3.4` badge）+ 两个等宽等高按钮 + 两个无下划线下载链接；
-  - 墨云芯 · X7 Pro：右栏“固件版本”select + “固件通道”select（`正式版 Stable`/`测试版 Canary`）+ 设备详情卡（含技术标识）+ 三个下载链接；左栏图片固定 `220 × 280px` 并使用 `viewBox="0 0 220 280"`、`preserveAspectRatio="xMidYMid meet"` 按比例铺满区域且不含任何文本（尤其不含 “JustRead”）的内联 SVG 占位；1440/1600/390 下 SVG 尺寸与比例一致、圆孔不椭圆、无裁切；按钮等宽等高；
+  - 小纸 Pico：左栏 `.selection-controls` DOM 中只有设备型号 `.selection-field` 与直接的 `img.selection-device-image`/`svg.selection-device-svg`（无 `.selection-device-media` 包裹），浅色模式 `.selection-controls` 背景为 `rgb(249, 249, 249)`（`html.dark` 下由 `.dark .flash-page` 覆盖为区别于页面背景的低对比深灰）、内部 select 为页面底色；图片固定 `220 × 280px`，`catalog.image` PNG 加载成功（`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本 `0.3.4` badge）+ 两个等宽等高按钮 + 一个无下划线下载链接（下载完整刷机包）；
+  - 墨云芯 · X7 Pro：右栏“固件版本”select + “固件通道”select（`正式版 Stable`/`测试版 Canary`）+ 设备详情卡（含技术标识）+ 两个下载链接（OTA 更新包、CH343 / CH34x Windows 驱动）；左栏图片固定 `220 × 280px` 并使用 `viewBox="0 0 220 280"`、`preserveAspectRatio="xMidYMid meet"` 按比例铺满区域且不含任何文本（尤其不含 “JustRead”）的内联 SVG 占位；1440/1600/390 下 SVG 尺寸与比例一致、圆孔不椭圆、无裁切；按钮等宽等高；
   - 两个型号均不出现额外帮助/日志/状态/页脚更新日期文案；切换通道后版本 select 选项与详情卡版本更新；
   - 用 CDP 拦截 `os-cdn.mindreset.tech` 图片请求：慢网时 `img.selection-device-image` 保持 `220 × 280px` 且显示灰色 skeleton 占位；加载完成后淡入并替换；请求失败时回退到同样 `220 × 280px` 的 SVG 占位，不塌陷、不破图；
   - 用 CDP 拦截 `release.json` 延迟响应并切换通道/型号：期间 `.selection-details` 高度非 0、保持旧版本/旧链接且版本 select 保持 44px 高度（禁用状态），不出现闪回；仅在最终响应到达时版本/详情更新一次；
   - 1440/1600px 下选择页与资源导入页的左右栏顶部 y 坐标误差 ≤1px，列间距 `2rem`（32px），标题 `h1` 内容左右边缘与表单对齐，切换型号图片位置不跳变；390px 下左栏在上、右栏在下且无横向溢出；
-  - 资源导入视图仍能显示“下载启动资源”并返回设备选择。
+  - 资源导入视图显示“手动下载资源”小按钮并可返回设备选择。
 - 清单与 CORS：
   - `curl -H 'Origin: http://100.88.0.100:4173' https://cdn.xmoa.smn.icu/downloads/catalog.json`，确认返回 `schema_version: 2` 的清单和对应的 `Access-Control-Allow-Origin` 响应头。

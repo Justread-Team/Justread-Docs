@@ -122,7 +122,8 @@ const canFlash = computed(() => {
 const downloadLinks = computed<DownloadLink[]>(() => {
   const adapter = manifestAdapter.value
   const release = manifest.value
-  return adapter && release ? adapter.capabilities.downloadLinks(release) : []
+  if (!adapter || !release) return []
+  return adapter.capabilities.downloadLinks(release).filter((link) => link.id !== 'startup')
 })
 const selectionNotices = computed<PlatformNotice[]>(() => {
   const adapter = activeAdapter.value
@@ -569,15 +570,6 @@ function handleDownloadError(message: string) {
           </template>
           <template v-else>
             <p>{{ resourceImportCapability.description }}</p>
-            <FlashTextLink
-              v-if="startupResourceLink"
-              :href="startupResourceLink.url"
-              :filename="startupResourceLink.filename"
-              :title="startupResourceLink.description"
-              @error="handleDownloadError"
-            >
-              {{ resourceImportCapability.linkLabel }}
-            </FlashTextLink>
             <VPButton
               v-if="canImportResources"
               :text="isBusy ? resourceImportCapability.busyLabel : resourceImportCapability.actionLabel"
@@ -585,6 +577,16 @@ function handleDownloadError(message: string) {
               :disabled="isBusy"
               @click="startResourceImport"
             />
+            <FlashTextLink
+              v-if="startupResourceLink"
+              variant="button"
+              :href="startupResourceLink.url"
+              :filename="startupResourceLink.filename"
+              :title="startupResourceLink.description"
+              @error="handleDownloadError"
+            >
+              {{ resourceImportCapability.linkLabel }}
+            </FlashTextLink>
           </template>
           <div v-if="resourceStatus" class="step-row">
             <LoaderCircle v-if="isBusy" class="step-icon spinning" aria-hidden="true" />

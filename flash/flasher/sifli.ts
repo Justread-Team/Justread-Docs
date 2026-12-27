@@ -650,7 +650,7 @@ export const sifliAdapter: PlatformAdapter = {
       completedTitle: '墨云芯系统资源已就绪',
       description: '请先插入 SD 卡并长按电源键 10 秒开机，等待 JustRead 启动后，通过 CH343 USB 串口导入系统字体。',
       startupLinkId: 'startup',
-      linkLabel: '下载启动资源',
+      linkLabel: '手动下载资源',
       actionLabel: '通过 USB 导入资源',
       busyLabel: '正在导入…',
       progressLabel: '系统字体导入',

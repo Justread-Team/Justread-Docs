@@ -410,15 +410,42 @@
   text-decoration: none;
 }
 
+.flash-page .flash-text-link.is-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  height: 2rem;
+  max-width: 100%;
+  padding: 0 0.875rem;
+  border: 1px solid var(--vp-button-alt-border);
+  border-radius: 1rem;
+  color: var(--vp-button-alt-text);
+  background-color: var(--vp-button-alt-bg);
+  font-size: var(--flash-font-xs);
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.flash-page .flash-text-link.is-button:hover {
+  border-color: var(--vp-button-alt-hover-border);
+  color: var(--vp-button-alt-hover-text);
+  background-color: var(--vp-button-alt-hover-bg);
+  text-decoration: none;
+}
+
+.flash-page .flash-text-link.is-button:active {
+  border-color: var(--vp-button-alt-active-border);
+  color: var(--vp-button-alt-active-text);
+  background-color: var(--vp-button-alt-active-bg);
+  text-decoration: none;
+}
+
 .flash-page .flash-text-link[aria-disabled='true'] {
   color: var(--vp-c-text-3);
   text-decoration: none;
   pointer-events: none;
-}
-
-.flash-page .flash-text-link[aria-busy='true'] {
-  opacity: 0.65;
-  cursor: progress;
 }
 
 .flash-status-region {
