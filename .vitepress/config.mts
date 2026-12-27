@@ -6,7 +6,7 @@ const developerSidebar = {
   items: [
     { text: '开发总览', link: '/developer/overview' },
     { text: '环境搭建', link: '/developer/setup' },
-    { text: '构建、烧录与调试', link: '/developer/build-flash-debug' },
+    { text: '构建、刷机与调试', link: '/developer/build-flash-debug' },
     { text: '代码结构', link: '/developer/codebase' },
     { text: '贡献与发布', link: '/developer/contributing-and-release' }
   ]

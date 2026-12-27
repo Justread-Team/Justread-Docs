@@ -19,7 +19,7 @@ import FlashPanel from './FlashPanel.vue'
 
 页面支持小纸 Pico 与墨云芯 X7 Pro（SiFli SF32LB57）。型号、版本和镜像信息都来自发布清单，本页不写死版本号或签名下载链接。
 
-- **小纸 Pico（ESP32-S3）**：从 JustRead Cloud 的 `models.json` 读取设备型号，再按所选通道（正式版 Stable / 测试版 Canary）读取对应版本的 release 清单与 `web-flash.json`，获取分区地址、镜像大小和 SHA-256。
+- **小纸 Pico（ESP32-S3）**：从 JustRead Cloud 的 `models.json` 读取设备型号，再按所选通道（正式版 Stable / 测试版 Canary）从型号的 `web_flash_manifest` 读取网页刷机清单（路径为 `web-flash/<channel>/<version>/manifest.json`），获取五类镜像的写入地址、大小和 SHA-256。
 - **墨云芯 X7 Pro（SiFli SF32LB57）**：从 justreadpan OpenList 动态读取所选通道的 release 清单，再按清单解析当前版本的完整工厂固件、OTA 更新包和启动资源下载地址。
 
 ## 刷机流程
