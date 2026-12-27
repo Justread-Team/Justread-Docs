@@ -56,11 +56,11 @@ export default defineConfig({
   description: 'JustRead 阅读器固件的在线刷机入口、使用说明、开发指南、组件查询与设计规范。',
   cleanUrls: true,
   // 原稿作为静态下载保留，不作为 Markdown 页面解析。
-  srcExclude: ['public/**'],
+  srcExclude: ['public/**', 'flash/README.md'],
   vite: {
     plugins: [
       llmstxt({
-        ignoreFiles: ['README.md', 'public/**'],
+        ignoreFiles: ['README.md', 'public/**', 'flash/README.md'],
         details: '使用说明和开发指南依据当前 JustRead 固件代码整理。设计目录中的 Mini App、系统组件 SDK 与应用声明接口仍是提案；设备当前扩展方式是 SD 卡 Lua 插件。请先阅读 /guide/overview.md，再按目录查询主题。',
         customLLMsTxtTemplate: '# {title}\n\n{description}\n\n{details}\n\n## 文档目录\n\n{toc}'
       })
