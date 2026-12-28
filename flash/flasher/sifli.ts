@@ -1,6 +1,5 @@
 import { strFromU8, unzipSync } from 'fflate'
 import {
-  RESOURCE_BLOCK_BYTES,
   SIFLI_BAUD_RATE,
   SIFLI_DFU_BOARD,
   SIFLI_DFU_LAYOUT,
@@ -79,6 +78,7 @@ type SifliWebFlasherModule = {
 const SIFLI_SYSTEM_FONT_PATH = '/guest/stable/0.1.14/system.ttf'
 const SIFLI_SYSTEM_FONT_BYTES = 10_000_888
 const SIFLI_SYSTEM_FONT_SHA256 = 'fdb57214a4b40d51815d1bd6385cb600e3ac15216e82ad8670145c370b0ef0ed'
+const SIFLI_RESOURCE_BLOCK_BYTES = 2 * 1024
 const SIFLI_STEPS = [
   '连接 CH343 USB 串口',
   '下载并校验固件包',
@@ -335,7 +335,7 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
     url: systemFontUrl,
     bytes: SIFLI_SYSTEM_FONT_BYTES,
     sha256: SIFLI_SYSTEM_FONT_SHA256,
-    blockBytes: RESOURCE_BLOCK_BYTES,
+    blockBytes: SIFLI_RESOURCE_BLOCK_BYTES,
     filename: resourceFilename(systemFontPath),
   }
   const downloadLinks: DownloadLink[] = [{
@@ -627,6 +627,7 @@ async function importSifliResources(context: PlatformFlashContext): Promise<Reso
   return importDeviceResources(context, {
     filters: SIFLI_USB_FILTERS,
     baudRate: SIFLI_BAUD_RATE,
+    verifyActivation: true,
     acceptPort: (info) => info.usbVendorId === SIFLI_USB_VENDOR_ID,
     wrongPortMessage: '请选择墨云芯 CH343 USB 串口。',
   })

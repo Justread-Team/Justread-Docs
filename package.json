@@ -5,7 +5,8 @@
   "scripts": {
     "docs:dev": "vitepress dev .",
     "docs:build": "vitepress build .",
-    "docs:preview": "vitepress preview ."
+    "docs:preview": "vitepress preview .",
+    "test:resources": "node --test tests/flash-resource.test.mjs"
   },
   "devDependencies": {
     "vitepress": "2.0.0-alpha.20",

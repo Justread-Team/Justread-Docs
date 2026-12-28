@@ -22,6 +22,7 @@ export type SerialApi = {
 export type ResourceImportOptions = {
   filters: Array<{ usbVendorId: number; usbProductId?: number }>
   baudRate: number
+  verifyActivation?: boolean
   acceptPort(info: SerialPortInfo): boolean
   wrongPortMessage: string
 }
@@ -133,7 +134,7 @@ async function sendCommand(
 
 function parseResourceStatus(line: string) {
   return Object.fromEntries(
-    Array.from(line.matchAll(/(phase|first|required|valid|busy|error|done|total)=(-?\d+)/g), ([, key, value]) => [key, Number(value)]),
+    Array.from(line.matchAll(/\b(phase|first|required|valid|busy|font_active|error|done|total)=(-?\d+)/g), ([, key, value]) => [key, Number(value)]),
   ) as Record<string, number>
 }
 
@@ -187,15 +188,22 @@ export async function importDeviceResources(
       deviceStatus = await getStatus()
     }
 
-    if (deviceStatus.valid === 1) return { result: 'already' }
+    if (deviceStatus.valid === 1) {
+      if (deviceStatus.font_active === 0) throw new Error('系统字体尚未成功载入，请在设备上重试。')
+      return { result: 'already' }
+    }
     if (deviceStatus.required !== 1) return { result: 'not-needed' }
     if (deviceStatus.phase === 1) {
       throw new Error('设备尚未检测到 SD 卡。插入 SD 卡后，在设备上点“重新检查”，再重新导入。')
     }
-    while (deviceStatus.phase !== 2 && deviceStatus.phase !== 7) {
+    while (deviceStatus.busy === 1 || (deviceStatus.phase !== 2 && deviceStatus.phase !== 7)) {
       if (Date.now() > statusDeadline) throw new Error('等待设备检查 SD 卡超时。')
       await wait(500)
       deviceStatus = await getStatus()
+      if (deviceStatus.busy === 1) continue
+      if (deviceStatus.valid === 1 && deviceStatus.font_active === 0) {
+        throw new Error('系统字体尚未成功载入，请在设备上重试。')
+      }
       if (deviceStatus.valid === 1 || deviceStatus.required !== 1) {
         return { result: deviceStatus.valid === 1 ? 'already' : 'not-needed' }
       }
@@ -229,6 +237,22 @@ export async function importDeviceResources(
     reporter.status('设备正在校验并保存系统字体…')
     const done = await lines!.waitFor(responseWaiter((text) => text.includes('JR_UPLOAD_DONE:')), 180000)
     if (done.includes('JR_UPLOAD_ERROR')) throw new Error('设备资源写入失败：' + done)
+    const confirmedBytes = Number(done.match(/\bbytes=(\d+)/)?.[1])
+    if (confirmedBytes !== font.bytes || !/\bverified=1\b/.test(done) || !/\bresources=1\b/.test(done)) {
+      throw new Error('设备没有确认完整的系统字体，请重新导入。')
+    }
+    if (options.verifyActivation) {
+      reporter.status('检查系统字体载入状态…')
+      const activationDeadline = Date.now() + 30000
+      deviceStatus = await getStatus()
+      while (deviceStatus.busy === 1 && Date.now() < activationDeadline) {
+        await wait(500)
+        deviceStatus = await getStatus()
+      }
+      if (deviceStatus.busy !== 0 || deviceStatus.valid !== 1 || deviceStatus.font_active === 0) {
+        throw new Error('系统字体未能载入，请在设备上重试。')
+      }
+    }
     reporter.progress(100)
     reporter.status('资源已写入。')
     return { result: 'installed', status: '资源已写入。' }
