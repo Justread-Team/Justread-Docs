@@ -177,6 +177,37 @@ function sifliOpenListApiUrl(path: string, source: OpenListReleaseSource) {
   return url.toString()
 }
 
+// Retry only idempotent metadata reads. A gateway failure can occur both
+// while resolving an OpenList link and while fetching the signed manifest.
+async function readSifliMetadata(label: string, url: string, openList = false) {
+  const transient = [408, 429, 500, 502, 503, 504]
+  for (let attempt = 0; ; attempt++) {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 15000)
+    let response: Response | undefined
+    try {
+      response = await fetchWithDiagnostics(label, url, { cache: 'no-store', signal: controller.signal })
+      if (!response.ok) {
+        if (attempt >= 2 || !transient.includes(response.status)) {
+          throw httpResponseError(label, url, response, label)
+        }
+        await response.body?.cancel().catch(() => {})
+      } else {
+        const value = await jsonWithDiagnostics(label, url, response)
+        // OpenList can return a gateway error in an HTTP 200 envelope.
+        const code = openList && value && typeof value === 'object' ? (value as { code?: unknown }).code : null
+        if (attempt >= 2 || typeof code !== 'number' || !transient.includes(code)) return value
+      }
+    } catch (error) {
+      // Preserve permanent HTTP errors and malformed JSON for the caller.
+      if (attempt >= 2 || (response && !controller.signal.aborted)) throw error
+    } finally {
+      clearTimeout(timeout)
+    }
+    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
+  }
+}
+
 async function resolveSifliOpenListUrl(
   path: string,
   label: string,
@@ -184,9 +215,7 @@ async function resolveSifliOpenListUrl(
   expectedBytes?: number,
 ) {
   const apiUrl = sifliOpenListApiUrl(path, source)
-  const response = await fetchWithDiagnostics(`发布源 ${label}文件信息接口`, apiUrl, { cache: 'no-store' })
-  if (!response.ok) throw httpResponseError(`发布源 ${label}下载链接解析`, apiUrl, response)
-  const value = await jsonWithDiagnostics(`发布源 ${label}文件信息响应`, apiUrl, response)
+  const value = await readSifliMetadata(`发布源 ${label}下载链接解析`, apiUrl, true)
   const record = value && typeof value === 'object' ? value as {
     code?: unknown
     message?: unknown
@@ -271,11 +300,7 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
   const releasePath = openListPath(source, channel.release)
   const releaseLabel = `${model.display_name} 发布清单`
   const releaseUrl = await resolveSifliOpenListUrl(releasePath, releaseLabel, source)
-  const response = await fetchWithDiagnostics(releaseLabel, releaseUrl, { cache: 'no-store' })
-  if (!response.ok) {
-    throw httpResponseError(`读取 ${releaseLabel}`, releaseUrl, response, releaseLabel)
-  }
-  const value = await jsonWithDiagnostics(releaseLabel, releaseUrl, response)
+  const value = await readSifliMetadata(releaseLabel, releaseUrl)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${releaseLabel}格式无效。`)
   const release = value as Record<string, unknown>
   if (release.schema_version !== 1) throw new Error(`${releaseLabel} schema_version 不受支持（需要 1）。`)

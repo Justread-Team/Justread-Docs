@@ -4,7 +4,66 @@ import { createServer } from 'vitepress'
 
 const server = await createServer(process.cwd(), { middlewareMode: true })
 const { importDeviceResources } = await server.ssrLoadModule('/flash/flasher/resources.ts')
+const { loadSifliRelease } = await server.ssrLoadModule('/flash/flasher/sifli.ts')
 after(async () => server.close())
+
+const model = {
+  id: 'mindreset-sf32lb57-epd-gyd7n6', display_name: '墨云芯',
+  adapter_config: { release_source: { type: 'openlist', origin: 'https://example.invalid', root: '/guest' } },
+}
+const channel = { id: 'stable', release: '/stable/release.json' }
+const asset = name => ({ path: '/guest/stable/0.1.14/' + name, bytes: 128, sha256: '1'.repeat(64) })
+const release = {
+  schema_version: 1, model_id: model.id, channel: 'stable', version: '0.1.14',
+  ota_format: 'sf32-dfu-zip', dfu_board: 'sf32lb57-epd-gyd7n6', dfu_layout: 'epd57-tf-dfu-font-v2',
+  ota_package: asset('ota-package.zip'), web_flash_package: asset('firmware.zip'),
+}
+
+test('LB57 retries transient gateway failures on both the resolver and signed manifest', async (t) => {
+  let resolutions = 0, manifests = 0
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(init.cache, 'no-store')
+    const url = new URL(input)
+    if (url.pathname === '/api/fs/get') {
+      const path = url.searchParams.get('path')
+      if (path === channel.release && ++resolutions === 1) return new Response('', { status: 502 })
+      return Response.json({ code: 200, data: { raw_url: 'https://example.invalid/p/guest' + path + '?sign=test' } })
+    }
+    assert.equal(url.pathname, '/p/guest/stable/release.json')
+    if (++manifests === 1) return new Response('', { status: 503 })
+    return Response.json(release)
+  })
+  assert.equal((await loadSifliRelease(model, channel)).version, release.version)
+  assert.equal(resolutions, 2)
+  assert.equal(manifests, 2)
+})
+
+test('LB57 stops at three attempts and surfaces the final gateway error', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 1) throw new TypeError('temporary connection failure')
+    if (calls === 2) return Response.json({ code: 502 })
+    return new Response('', { status: 502 })
+  })
+  await assert.rejects(loadSifliRelease(model, channel), /HTTP 502/)
+  assert.equal(calls, 3)
+})
+
+test('LB57 does not retry missing files or use mismatched manifests', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    ++calls
+    if (calls === 1) return new Response('', { status: 404 })
+    if (calls === 2) return Response.json({ code: 200, data: {
+      raw_url: 'https://example.invalid/p/guest/stable/release.json?sign=test',
+    } })
+    return Response.json({ ...release, model_id: 'different-board' })
+  })
+  await assert.rejects(loadSifliRelease(model, channel), /HTTP 404/)
+  assert.equal(calls, 1)
+  await assert.rejects(loadSifliRelease(model, channel), /model_id/)
+  assert.equal(calls, 3)
+})
 
 const missing = 'JR_RESOURCE_STATUS: phase=2 first=1 required=1 valid=0 busy=0 font_active=0'
 const pending = 'JR_RESOURCE_STATUS: phase=5 first=1 required=1 valid=1 busy=1 font_active=0'
