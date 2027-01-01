@@ -42,7 +42,7 @@ python -m SCons -C ports/sifli_sf32lb57/project --board=sf32lb57-epd-gyd7n6_hcpu
 ### 小纸 Pico
 
 - **设备内 OTA**：设备设置页写入备用应用槽位，只适用于已有匹配分区表的设备。
-- **首次安装或分区迁移**：在线刷机页从 Cloud 型号清单 `models.json` 读取型号与通道，再读取 `web_flash_manifest` 指向的 `/downloads/mindreset-read-pico-s3/web-flash/<channel>/<version>/manifest.json`，逐个校验、写入和回读清单分区。清单含五类镜像：`bootloader` `0x0`、`partition_table` `0x8000`、`ota_data` `0x19000`、`application` `0x20000`、`spiffs` `0x7f0000`。当前 16 MiB 布局：NVS `0x9000`（`0x10000`）、otadata `0x19000`（`0x2000`）、ota_0 `0x20000`（`0x7D0000`）、SPIFFS `0x7F0000`（`0x20000`）、ota_1 `0x810000`（`0x7F0000`）。发布包中的 `flash_args.txt` 也可用于命令行写入对应镜像。不要用单独的 OTA `firmware.bin` 更新分区表。网页刷机不整片擦除，保留 NVS；清单中的 SPIFFS 镜像会被写入。
+- **首次安装或分区迁移** 使用在线刷机页。网页从 justreadpan 的 `/guest/mindreset-read-pico-s3/<channel>/release.json` 获取版本，校验 `web_flash_manifest` 引用的 `manifest.json`，逐个校验、写入和回读分区。五个镜像的偏移分别为 `bootloader` `0x0`、`partition_table` `0x8000`、`ota_data` `0x19000`、`application` `0x20000`、`spiffs` `0x7f0000`。当前 16 MiB 布局：NVS `0x9000`（`0x10000`）、otadata `0x19000`（`0x2000`）、ota_0 `0x20000`（`0x7D0000`）、SPIFFS `0x7F0000`（`0x20000`）、ota_1 `0x810000`（`0x7F0000`）。发布包中的 `flash_args.txt` 也可用于命令行写入对应镜像。不要用单独的 OTA `firmware.bin` 更新分区表。网页刷机不整片擦除，保留 NVS；清单中的 SPIFFS 镜像会被写入。
 - **USB SD 读卡**：设备重启进入 USB MSC 后，电脑安全弹出卡片，再从设备退出并重启。
 
 ### 墨云芯 · X7 Pro

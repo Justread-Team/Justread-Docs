@@ -11,7 +11,8 @@
 - `flash/flasher/`：
   - `catalog.ts`：读取并校验 `https://cdn.xmoa.smn.icu/downloads/catalog.json`（`cache: 'no-store'`），校验 `schema_version === 2`、`updated_at`、models/channels/platform、路径与 adapter 配置等；失败直接抛错，无内置回退。
   - `registry.ts`：`platform` 到适配器的注册表（`esp32` → `esp32Adapter`，`sifli` → `sifliAdapter`）；未知 `platform` 返回 `null`，页面显示不支持错误。
-  - `esp32.ts`：ESP32 适配器（`esptool-js` 写入、Web Serial 连接、manifest 校验、按钮/链接/提示/loading 文案能力）；资源导入协议复用 `resources.ts`；`loadEsp32Release` 生成 `startup`（优先 `release.system_font`，否则 `model.resources.startup`）与可选 `full-flash`（`channel.full_flash`）下载链接，资源导入视图通过 `startupLinkId` 匹配 `startup` 链接并用 `linkLabel` 显示“手动下载资源”；选择页过滤 `startup` 链接。
+  - `esp32.ts` 负责 ESP32 分区校验、写入和回读。已配置 OpenList 的型号使用该通道的发布清单生成网页刷机、完整包及资源链接。其他型号沿用 Cloud 发布流程。
+  - `openlist.ts` 负责通过访客 API 解析签名链接、校验地址以及重试临时网关错误。
   - `sifli.ts`：思澈 SiFli 适配器（vendor wasm 刷机组件、OpenList 发布清单解析、完整固件 ZIP 校验与写入、完成后不自动复位并提示长按电源键 10 秒手动开机、CH343 系统字体资源导入能力声明）；其中 `sifliSerialErrorMessage`/`sifliPortDiagnostic` 是思澈串口错误处理的一部分，保留 CH343 串口占用/断开/驱动、已打开（InvalidStateError）、权限拒绝（SecurityError）的中文提示，打开失败时状态为“打开所选 CH343 USB 串口失败。”，诊断附带选中串口 USB VID:PID。
   - `resources.ts`：ESP32 与 SiFli 共用的 Web Serial 系统字体资源导入协议（`jr resources status`/`begin`、分块写入、`JR_UPLOAD_ACK`/`JR_UPLOAD_DONE` 校验、超时与错误诊断）；按平台传入 USB 过滤与波特率（ESP32 115200；SiFli CH343 1,000,000）。
   - `http.ts`：请求诊断、Cloud 路径校验、SHA-256/MD5、带大小/摘要校验的资源下载。
@@ -29,7 +30,7 @@
 
 ## 2. 声明式契约：`catalog.json`
 
-新页面只读取 `https://cdn.xmoa.smn.icu/downloads/catalog.json`（通过 `CLOUD_ORIGIN + '/downloads/catalog.json'`）。旧 `models.json` 只供旧版页面使用，新页面不读取。没有前端硬编码设备/通道/回退配置；读取失败时页面顶部显示易懂错误和“重试”按钮，技术细节折叠在“查看诊断详情”中，不渲染假设备。
+网页从 `https://cdn.xmoa.smn.icu/downloads/catalog.json` 读取型号和可用通道。`flash/release-sources.json` 按型号配置独立的网页发布源，优先于同一 ESP32 型号的 `adapter_config.release_source`。加载失败会显示诊断及重试入口，不会回退到其他源或上一次的版本。
 
 顶层字段：
 
@@ -67,7 +68,17 @@
 
 ## 3. 如何新增型号
 
-### ESP32 型号
+### 小纸 Pico 的 justreadpan 发布流程
+
+`flash/release-sources.json` 为 `mindreset-read-pico-s3` 指定 `https://justreadpan.smn.icu` 和 `/guest`。设备和通道仍由 Cloud 目录声明，`web_flash_manifest` 非空的通道才显示。页面从 OpenList 的通道清单解析版本，忽略 Cloud 中的旧版本路径。设备内 OTA 继续使用原有 Cloud 接口。
+
+- 管理员目录为 `/guest/<model>/<channel>/`。访客 API 路径省略 `/guest`。例如 `/api/fs/get?path=/mindreset-read-pico-s3/stable/release.json`。
+- 通道清单 `release.json` 声明 `schema_version: 1`、`model_id`、`channel`、`version`。每个资源条目包含 `path`、`bytes` 和 `sha256`。路径以 `/guest/` 开头，不写入签名或登录凭据。
+- `web_flash_manifest` 指向 `<version>/manifest.json`。清单的型号、版本、通道必须与发布信息一致，`erase_all` 为 `false`。五个镜像均在同一版本目录。应用镜像与 `firmware` 的路径、字节数和摘要必须相同。
+- `full_flash` 指向同一目录的完整镜像，长度等于 Flash 容量。`system_font` 指向 `/guest/<model>/resources/<sha256>/system.ttf`。这两项下载链接解析失败时单独提示，分区刷写仍可用。
+- 先上传并校验各镜像、完整包、字体和版本目录的清单，最后更新通道的 `release.json`。后续发布新版本时无需修改页面代码。用刷机站 Origin 检查访客下载响应，并确认签名链接和摘要都有效。
+
+### 使用 Cloud 固件的其他 ESP32 型号
 
 只需在 `catalog.json` 增加 `platform: "esp32"` 的模型条目，并在每个通道声明：
 
@@ -131,7 +142,7 @@
   - `固件版本`：始终渲染真正的 `<select id="firmware-version">`（不可用只读框/div），加载后选项显示 `manifestVersion`；加载中/无版本时保持 44px 高度，显示“读取中…”/“—”并禁用，不消失。
   - `固件通道`：仅当可用通道 >1 时渲染 `<select id="firmware-channel">`；单通道隐藏该下拉，通道 label 显示在详情卡。
 - 右栏设备详情卡 `.device-meta`（参考旧版 f80457d 的浅灰圆角卡片、左标签右值结构，保证文字对比度）包含：`设备型号`（`display_name`）、`selectedModel.meta`（有则逐行显示，如技术标识）、`固件通道`（当前通道 label）、`JustRead 版本`（`manifestVersion`，蓝紫色 `.device-meta-badge` 小 badge）。不展示 raw model id，不加发布日期、校验码等未要求内容。
-- 加载与切换：`loadManifest()` 开始时不清空 `manifest`，保留上一份 release 的详情、版本值与下载链接（`manifestAdapter` 保存产出该 release 的适配器，切换型号加载期间仍由它生成旧链接），等新 release 加载成功后在同一个 tick 替换 `manifest` 与 `manifestAdapter`；请求竞态继续用 `request` 编号丢弃旧响应。`manifestLoading` 期间禁用版本/通道 select 与操作按钮（不渲染会插入/移除的状态文本，避免右栏高度二次变化；preparing 状态通过主按钮文案体现），保证切换过程中 `.selection-details` 高度不塌陷、不闪回、仅在最终数据到达时更新一次；失败时保留旧内容并按现有顶部错误/诊断/重试逻辑提示。
+- 加载与切换：`loadManifest()` 开始时不清空 `manifest`，保留上一份 release 的详情、版本值与下载链接（`manifestAdapter` 保存产出该 release 的适配器，切换型号加载期间仍由它生成旧链接），等新 release 加载成功后在同一个 tick 替换 `manifest` 与 `manifestAdapter`；请求竞态继续用 `request` 编号丢弃旧响应。`manifestLoading` 期间禁用版本/通道 select 与操作按钮（不渲染会插入/移除的状态文本，避免右栏高度二次变化；preparing 状态通过主按钮文案体现），保证切换过程中 `.selection-details` 高度不塌陷、不闪回、仅在最终数据到达时更新一次；加载时禁止点击旧链接，失败时清空旧清单并显示错误、诊断和重试入口。
 - 右栏操作区 `.selection-actions` 保留 selectionNotices、主按钮（`connectionLabel`，preparing 时显示适配器 `preparingText` 或“正在准备刷机组件…”）、适配器 capability 的资源导入按钮（ESP32 与 SiFli，仅在 `canImportResources` 为 true 即存在 `manifest.resources.systemFont` 时渲染，否则隐藏而不是显示禁用按钮）、下载链接、下载错误、prepareError 诊断与重试。主按钮与资源导入按钮上下排列，统一由 `.selection-actions .flash-actions` 单列网格 + `.VPButton` 固定 `height: 3rem`、`width: 100%`、`box-sizing: border-box` 控制，实测 `getBoundingClientRect` 的 width/height 完全相等。默认不显示额外状态文案、标题或帮助链接。资源导入视图保留与选择页一致的双栏布局：左栏设备型号选择器锁定禁用（`disabled`）并保留固定 220×280 设备图/SVG，右栏承载资源导入内容。
 - 标题与对齐/间距：`.flash-page > h1` 使用 `padding-inline: var(--flash-panel-padding)` 与 `.flash-panel` 内表单左右边缘对齐，639px 以下两者 `padding-inline` 都为 0；页面保持 1024px 最大宽度与对称留白。
 - 响应式：800px 以下 `.flash-selection` 单列堆叠，左栏（型号下拉 + 固定尺寸设备图）在上、右栏内容在下；639px 以下保持现有 padding 0/16px 边距与容器最大宽度策略，移动端无横向溢出。
@@ -144,10 +155,11 @@
 ## 7. 本地验证清单
 
 - 构建与 diff 检查：
+  - `pnpm test:resources`
   - `pnpm docs:build`
   - `git diff --check`
 - 本地预览 `http://100.88.0.100:4173/flash/` 检查（建议 1440/1600 与 390 宽度）：
-  - 小纸 Pico：左栏 `.selection-controls` DOM 中只有设备型号 `.selection-field` 与直接的 `img.selection-device-image`/`svg.selection-device-svg`（无 `.selection-device-media` 包裹），浅色模式 `.selection-controls` 背景为 `rgb(249, 249, 249)`（`html.dark` 下由 `.dark .flash-page` 覆盖为区别于页面背景的低对比深灰）、内部 select 为页面底色；图片固定 `220 × 280px`，`catalog.image` PNG 加载成功（`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本 `0.3.4` badge）+ 两个等宽等高按钮 + 一个无下划线下载链接（下载完整刷机包）；
+  - 小纸 Pico：左栏 `.selection-controls` DOM 中只有设备型号 `.selection-field` 与直接的 `img.selection-device-image`/`svg.selection-device-svg`（无 `.selection-device-media` 包裹），浅色模式 `.selection-controls` 背景为 `rgb(249, 249, 249)`（`html.dark` 下由 `.dark .flash-page` 覆盖为区别于页面背景的低对比深灰）、内部 select 为页面底色；图片固定 `220 × 280px`，`catalog.image` PNG 加载成功（`naturalWidth > 0`），不渲染通道 select/静态通道文字/版本框；右栏只有真实“固件版本”select（无 `#firmware-channel`）+ 设备详情卡（设备型号、固件通道 `正式版 Stable`、JustRead 版本与 justreadpan 通道清单一致）+ 两个等宽等高按钮 + 一个无下划线下载链接（下载完整刷机包）；
   - 墨云芯 · X7 Pro：右栏“固件版本”select + “固件通道”select（`正式版 Stable`/`测试版 Canary`）+ 设备详情卡（含技术标识）+ 两个下载链接（OTA 更新包、CH343 / CH34x Windows 驱动）；左栏图片固定 `220 × 280px` 并使用 `viewBox="0 0 220 280"`、`preserveAspectRatio="xMidYMid meet"` 按比例铺满区域且不含任何文本（尤其不含 “JustRead”）的内联 SVG 占位；1440/1600/390 下 SVG 尺寸与比例一致、圆孔不椭圆、无裁切；按钮等宽等高；
   - 两个型号均不出现额外帮助/日志/状态/页脚更新日期文案；切换通道后版本 select 选项与详情卡版本更新；
   - 用 CDP 拦截 `os-cdn.mindreset.tech` 图片请求：慢网时 `img.selection-device-image` 保持 `220 × 280px` 且显示灰色 skeleton 占位；加载完成后淡入并替换；请求失败时回退到同样 `220 × 280px` 的 SVG 占位，不塌陷、不破图；

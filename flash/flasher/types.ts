@@ -87,6 +87,7 @@ export type Esp32Release = {
   flash: WebFlashManifest | null
   resources: { systemFont?: ResourceAsset }
   downloadLinks: DownloadLink[]
+  notices?: PlatformNotice[]
 }
 export type SifliRelease = {
   kind: 'sifli'

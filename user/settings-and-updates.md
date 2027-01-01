@@ -36,7 +36,7 @@
 
 ### 小纸 Pico
 
-页面从 Cloud 型号清单 `https://cdn.xmoa.smn.icu/downloads/models.json` 获取型号与通道，再读取 `web_flash_manifest` 指向的 `web-flash/<channel>/<version>/manifest.json`（当前 stable 为 `/downloads/mindreset-read-pico-s3/web-flash/stable/0.3.4/manifest.json`）。清单包含五类镜像：Bootloader（`0x0`）、分区表（`0x8000`）、OTA 启动数据（`0x19000`）、应用（`0x20000`）和 SPIFFS（`0x7f0000`），每个文件都会校验大小与 SHA-256，并在写入后回读校验。刷机不执行整片擦除，保留 NVS；清单中的 SPIFFS 镜像会被写入，SD 卡文件不受影响。它用于首次安装、分区表迁移或恢复设备。
+刷机页从 justreadpan 读取所选通道的 `release.json`，据此加载分区清单和完整刷机包下载链接。在线刷机自动下载 Bootloader（`0x0`）、分区表（`0x8000`）、OTA 启动数据（`0x19000`）、应用（`0x20000`）和 SPIFFS（`0x7f0000`）。网页在写入前校验文件大小与 SHA-256，写入后逐分区回读校验。该流程适用于首次安装、分区表迁移或恢复设备，保留 NVS 和 SD 卡文件。
 
 当前 16 MiB 布局为：NVS `0x9000`（`0x10000`）、otadata `0x19000`（`0x2000`）、ota_0 `0x20000`（`0x7D0000`）、SPIFFS `0x7F0000`（`0x20000`）、ota_1 `0x810000`（`0x7F0000`）。固件包中的 `flash_args.txt` 也可用于命令行写入对应镜像。
 

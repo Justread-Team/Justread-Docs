@@ -16,6 +16,7 @@ import {
   jsonWithDiagnostics,
   md5,
 } from './http'
+import { openListPath, readOpenListManifest, resolveOpenListUrl } from './openlist'
 import { getSerialApi, importDeviceResources, type SerialPortInfo } from './resources'
 import type {
   CatalogChannel,
@@ -26,6 +27,7 @@ import type {
   FlashOutcome,
   PlatformAdapter,
   PlatformFlashContext,
+  PlatformNotice,
   ResourceAsset,
   ResourceImportOutcome,
   SerialPortHandle,
@@ -40,6 +42,7 @@ const IMAGE_LABELS: Record<string, string> = {
   application: 'JustRead 应用',
   spiffs: 'SPIFFS 系统资源',
 }
+const REQUIRED_FLASH_IMAGES = ['bootloader', 'partition_table', 'ota_data', 'application', 'spiffs']
 
 let activeTransport: Transport | null = null
 
@@ -66,20 +69,19 @@ function flashCapacityBytes(value: string) {
   return match ? Number(match[1]) * 1024 * 1024 : 0
 }
 
-type CloudAsset = { path: string; bytes: number; sha256: string }
+type ReleaseAsset = { path: string; bytes: number; sha256: string }
 
-function isCloudAsset(value: unknown): value is CloudAsset {
+function isAsset(value: unknown): value is ReleaseAsset {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const asset = value as Partial<CloudAsset>
-  if (typeof asset.path !== 'string' || !asset.path.startsWith('/downloads/') || asset.path.includes('..')) return false
-  if (!Number.isSafeInteger(asset.bytes) || (asset.bytes ?? 0) <= 0
-      || typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(asset.sha256)) return false
-  try {
-    cloudDownloadUrl(asset.path)
-    return true
-  } catch {
-    return false
-  }
+  const asset = value as Partial<ReleaseAsset>
+  return typeof asset.path === 'string' && Number.isSafeInteger(asset.bytes) && (asset.bytes ?? 0) > 0
+    && typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(asset.sha256)
+}
+
+function isImagePath(path: string, directory?: string) {
+  if (!directory) return isCloudPath(path)
+  return path.startsWith(directory + '/') && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.bin$/.test(path.slice(directory.length + 1))
+    && !path.includes('..')
 }
 
 function isCloudPath(value: unknown): value is string {
@@ -97,6 +99,7 @@ function validWebFlashManifest(
   model: CatalogModel,
   channel: CatalogChannel,
   releaseVersion: string,
+  directory?: string,
 ): value is WebFlashManifest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Partial<WebFlashManifest>
@@ -120,13 +123,15 @@ function validWebFlashManifest(
         || !Number.isSafeInteger(file.bytes) || file.bytes <= 0
         || typeof file.path !== 'string' || paths.has(file.path) || file.path.includes('..')
         || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) return false
-    if (!isCloudPath(file.path)) return false
+    if (!isImagePath(file.path, directory)) return false
     const address = parseAddress(file.address)
     if (!Number.isSafeInteger(address) || address < 0 || address + file.bytes > capacity) return false
     kinds.add(file.kind)
     paths.add(file.path)
     intervals.push([address, address + file.bytes])
   }
+  if (directory && (!REQUIRED_FLASH_IMAGES.every((kind) => kinds.has(kind))
+      || item.version !== releaseVersion || item.channel !== channel.id)) return false
   intervals.sort((left, right) => left[0] - right[0])
   for (let index = 1; index < intervals.length; index += 1) {
     if (intervals[index - 1][1] > intervals[index][0]) return false
@@ -134,88 +139,111 @@ function validWebFlashManifest(
   return true
 }
 
+async function readCloudManifest(path: string, label: string, allowMissing = false) {
+  const url = cloudDownloadUrl(path)
+  const response = await fetchWithDiagnostics(label, url, { cache: 'no-store' })
+  if (allowMissing && response.status === 404) return null
+  if (!response.ok) throw httpResponseError(label, url, response, '加载设备发布信息')
+  return jsonWithDiagnostics(label, url, response)
+}
+
 export async function loadEsp32Release(model: CatalogModel, channel: CatalogChannel): Promise<Esp32Release> {
-  if (!channel.release_manifest) {
+  const source = model.adapter_config?.release_source
+  const channelRoot = source ? openListPath(source, `/${model.id}/${channel.id}`) : undefined
+  if (!source && !channel.release_manifest) {
     throw new FlashDiagnosticError('设备通道缺少发布清单路径。', `通道：${channel.id}\n缺少 release_manifest。`, '加载设备发布信息')
   }
-  const releaseUrl = cloudDownloadUrl(channel.release_manifest)
-  const releaseResponse = await fetchWithDiagnostics('Cloud 发布清单', releaseUrl, { cache: 'no-store' })
-  if (!releaseResponse.ok) {
-    throw httpResponseError('Cloud 发布清单', releaseUrl, releaseResponse, '加载设备发布信息')
-  }
-  const releaseValue = await jsonWithDiagnostics('Cloud 发布清单', releaseUrl, releaseResponse)
-  if (!releaseValue || typeof releaseValue !== 'object' || Array.isArray(releaseValue)) {
-    throw new Error('Cloud 发布清单格式无效。')
-  }
-  const release = releaseValue as {
-    model_id?: unknown; channel?: unknown; version?: unknown; firmware?: unknown; system_font?: unknown
-  }
-  if (release.model_id !== model.id || release.channel !== channel.id
+  const value = source
+    ? await readOpenListManifest(`${channelRoot}/release.json`, `${model.display_name} 发布清单`, source)
+    : await readCloudManifest(channel.release_manifest!, 'Cloud 发布清单')
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('发布清单格式无效。')
+  const release = value as Record<string, unknown>
+  if ((source && release.schema_version !== 1) || release.model_id !== model.id || release.channel !== channel.id
       || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.version)) {
-    throw new Error('Cloud 发布清单与型号或通道不匹配。')
+    throw new Error('发布清单与设备型号或通道不匹配。')
   }
-  if (!isCloudAsset(release.firmware)) throw new Error('Cloud 固件镜像路径或校验信息无效。')
+  // Resolve every image and download from this release, even if the shared
+  // device catalog still names an older web-flash directory.
+  const directory = source ? `${channelRoot}/${release.version}` : undefined
   const firmware = release.firmware
+  if (!isAsset(firmware) || !isImagePath(firmware.path, directory)) throw new Error('固件镜像路径或校验信息无效。')
 
-  let systemFont: ResourceAsset | null = null
-  if (isCloudAsset(release.system_font)) {
-    const font = release.system_font
-    const filename = font.path.split('/').at(-1) || 'system.ttf'
-    systemFont = {
-      label: 'JustRead 系统字体',
-      url: cloudDownloadUrl(font.path),
-      bytes: font.bytes,
-      sha256: font.sha256,
-      blockBytes: RESOURCE_BLOCK_BYTES,
-      filename,
-    }
+  let flashValue: unknown = null
+  if (source) {
+    const asset = release.web_flash_manifest
+    if (!isAsset(asset) || asset.path !== `${directory}/manifest.json`) throw new Error('分区刷机清单路径或校验信息无效。')
+    flashValue = await readOpenListManifest(asset.path, '分区刷机清单', source, asset)
+    if (!flashValue) throw new Error('缺少分区刷机清单。')
+  } else if (channel.web_flash_manifest) {
+    flashValue = await readCloudManifest(channel.web_flash_manifest, 'Cloud 分区刷机清单', true)
   }
-
-  const webFlashPath = typeof channel.web_flash_manifest === 'string' && channel.web_flash_manifest.trim()
-    ? channel.web_flash_manifest
-    : null
   let flash: WebFlashManifest | null = null
-  if (webFlashPath) {
-    const flashUrl = cloudDownloadUrl(webFlashPath)
-    const flashResponse = await fetchWithDiagnostics('Cloud 分区刷机清单', flashUrl, { cache: 'no-store' })
-    if (flashResponse.ok) {
-      const flashValue = await jsonWithDiagnostics('Cloud 分区刷机清单', flashUrl, flashResponse)
-      if (!validWebFlashManifest(flashValue, model, channel, release.version)) {
-        throw new Error('分区刷机清单与设备型号或发布版本不匹配。')
-      }
-      flash = flashValue
-    } else if (flashResponse.status !== 404) {
-      throw httpResponseError('Cloud 分区刷机清单', flashUrl, flashResponse, '加载设备发布信息')
+  if (flashValue !== null) {
+    if (!validWebFlashManifest(flashValue, model, channel, release.version, directory)) {
+      throw new Error('分区刷机清单与设备型号或发布版本不匹配。')
     }
-  }
-  if (flash) {
+    flash = flashValue
     const application = flash.files.find((file) => file.kind === 'application')
     if (application && (application.bytes !== firmware.bytes
-        || application.sha256.toLowerCase() !== firmware.sha256.toLowerCase())) {
-      throw new Error('网页刷机应用镜像与 OTA 发布清单不一致。')
+        || application.sha256.toLowerCase() !== firmware.sha256.toLowerCase()
+        || (source && application.path !== firmware.path))) {
+      throw new Error('网页刷机应用镜像与发布清单不一致。')
     }
   }
 
   const downloadLinks: DownloadLink[] = []
-  const startupUrl = systemFont?.url
-    ?? (model.resources?.startup ? cloudDownloadUrl(model.resources.startup) : null)
+  const notices: PlatformNotice[] = []
+  let systemFont: ResourceAsset | undefined
+  let startupUrl: string | undefined
+  let fullFlashUrl: string | undefined
+  const font = release.system_font
+  if (source) {
+    // Ancillary downloads should not prevent a verified partition flash.
+    const optionalDownload = async (value: unknown, label: string, valid: (asset: ReleaseAsset) => boolean) => {
+      try {
+        if (!isAsset(value) || !valid(value)) throw new Error('文件路径或校验信息无效。')
+        return await resolveOpenListUrl(value.path, label, source, value.bytes)
+      } catch (error) {
+        notices.push({ kind: 'warning', text: `${label}暂不可用。${error instanceof Error ? error.message : ''}` })
+        return undefined
+      }
+    }
+    const capacity = flash ? flashCapacityBytes(flash.flash_size) : 0
+    const downloads = await Promise.all([
+      optionalDownload(font, '系统字体', asset =>
+        asset.path === openListPath(source, `/${model.id}/resources/${asset.sha256}/system.ttf`)),
+      optionalDownload(release.full_flash, '完整刷机包', asset =>
+        isImagePath(asset.path, directory) && asset.bytes === capacity),
+    ])
+    startupUrl = downloads[0]
+    fullFlashUrl = downloads[1]
+  } else {
+    if (isAsset(font) && isCloudPath(font.path)) startupUrl = cloudDownloadUrl(font.path)
+    if (channel.full_flash) fullFlashUrl = cloudDownloadUrl(channel.full_flash)
+  }
+  if (startupUrl && isAsset(font)) {
+    systemFont = {
+      label: 'JustRead 系统字体',
+      url: startupUrl,
+      bytes: font.bytes,
+      sha256: font.sha256,
+      blockBytes: RESOURCE_BLOCK_BYTES,
+      filename: filenameFromPath(font.path),
+    }
+  } else if (!source && model.resources?.startup) {
+    startupUrl = cloudDownloadUrl(model.resources.startup)
+  }
   if (startupUrl) {
     downloadLinks.push({
-      id: 'startup',
-      label: '手动下载资源',
-      url: startupUrl,
-      filename: systemFont?.filename
-        ?? (model.resources?.startup ? filenameFromPath(model.resources.startup) : 'system.ttf'),
+      id: 'startup', label: '手动下载资源', url: startupUrl,
+      filename: filenameFromPath(new URL(startupUrl).pathname),
       description: '首次启动系统字体资源',
     })
   }
-  if (typeof channel.full_flash === 'string' && channel.full_flash.trim()) {
-    const fullFlashUrl = cloudDownloadUrl(channel.full_flash)
+  if (fullFlashUrl) {
     downloadLinks.push({
-      id: 'full-flash',
-      label: '下载完整刷机包',
-      url: fullFlashUrl,
-      filename: filenameFromPath(channel.full_flash),
+      id: 'full-flash', label: '下载完整刷机包', url: fullFlashUrl,
+      filename: filenameFromPath(new URL(fullFlashUrl).pathname),
     })
   }
   return {
@@ -226,6 +254,7 @@ export async function loadEsp32Release(model: CatalogModel, channel: CatalogChan
     flash,
     resources: systemFont ? { systemFont } : {},
     downloadLinks,
+    notices,
   }
 }
 
@@ -259,6 +288,10 @@ export async function connectEsp32Device(model: CatalogModel): Promise<SerialPor
 async function flashEsp32(context: PlatformFlashContext): Promise<FlashOutcome> {
   const { model, release, reporter, confirm } = context
   if (release.kind !== 'esp32') throw new Error(`当前发布清单不是 ${model.display_name} 清单。`)
+  if (release.model_id !== model.id || release.channel !== context.channel.id) {
+    throw new Error('发布清单与所选型号或通道不符，请重新加载。')
+  }
+  const source = model.adapter_config?.release_source
   const port = context.device
   const flashManifest = release.flash
   if (!port || !flashManifest) throw new Error(`请先连接 ${model.display_name} 并确保当前版本提供网页刷机包。`)
@@ -281,7 +314,7 @@ async function flashEsp32(context: PlatformFlashContext): Promise<FlashOutcome> 
       reporter.status(`下载并校验 ${label}…`)
       const data = await fetchVerifiedAsset({
         label,
-        url: cloudDownloadUrl(file.path),
+        url: source ? await resolveOpenListUrl(file.path, label, source, file.bytes) : cloudDownloadUrl(file.path),
         bytes: file.bytes,
         sha256: file.sha256,
       }, label)
@@ -377,7 +410,8 @@ export const esp32Adapter: PlatformAdapter = {
     loadingText: (model) => `正在读取 ${model.display_name} 型号和资源清单…`,
     downloadLinks: (release) => release.downloadLinks,
     notices: (_model, release, loading) => {
-      if (loading || !release || release.kind !== 'esp32' || release.flash) return []
+      if (loading || !release || release.kind !== 'esp32') return []
+      if (release.flash) return release.notices ?? []
       return [{
         kind: 'info' as const,
         text: `此通道的 ${release.version} 版本暂无匹配的网页刷机包。请选择其他已发布的通道或稍后重试。`,

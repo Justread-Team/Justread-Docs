@@ -13,10 +13,10 @@ JustRead 为两类硬件平台提供阅读器固件：
 
 | 平台与型号 | 发布清单与版本 | 关键范围 | 文档状态 |
 | --- | --- | --- | --- |
-| 小纸 Pico（ESP32-S3，16 MiB Flash，1216 × 684 面板） | 构建脚本默认 `0.1.0`；发布版本以 Cloud `models.json`、`/downloads/mindreset-read-pico-s3/ota/<channel>/release.json` 和 `web_flash_manifest` 指向的清单为准（当前线上 stable `0.3.4`） | TXT/EPUB 阅读、SD 卡字体、Wi-Fi、Reader Cloud、SD OTA、在线刷机、热点/局域网/USB 文件访问、Lua 插件与锁屏模板 | 代码已核对；硬件修订号及各版首次支持记录尚未集中维护 |
+| 小纸 Pico（ESP32-S3，16 MiB Flash，1216 × 684 面板） | 网页刷机版本以 justreadpan 的 `/guest/mindreset-read-pico-s3/<channel>/release.json` 为准，设备内 OTA 使用 Reader Cloud 发布信息 | TXT/EPUB 阅读、SD 卡字体、Wi-Fi、Reader Cloud、SD OTA、在线刷机、热点/局域网/USB 文件访问、Lua 插件与锁屏模板 | 代码已核对；硬件修订号及各版首次支持记录尚未集中维护 |
 | 墨云芯 · X7 Pro（SiFli SF32LB57） | justreadpan OpenList 的 stable/canary `release.json`（当前线上 stable `0.1.14`、canary `0.1.2-c.2`，以清单为准） | Wi-Fi OOBE 启动资源、设备内 OTA（`ota_format: sf32-dfu-zip`）、在线完整重刷、基础 TXT 阅读；其它功能以发布说明为准 | 移植工程与发布清单已核对；硬件修订号与完整功能验收记录以发布说明为准 |
 
-`0.1.0` 是 `tools/firmware.py` 的默认嵌入版本，不等于当前线上发布版本。小纸 Pico 的 Cloud `models.json` 提供型号与 OTA 通道信息，网页刷机清单位于该型号目录的 `web-flash/<channel>/<version>/manifest.json`；设备端 OTA 通过 `/api/v1/ota/<model>/release` 查询（当前小纸 Pico 与墨云芯代码分别使用对应型号路径，墨云芯当前查询 `channel=stable`）。墨云芯 · X7 Pro 的发布清单位于 justreadpan OpenList，包含 `model_id`、`channel`、`version`、`ota_format`、`dfu_board`、`dfu_layout`、`ota_package` 和 `web_flash_package`。
+`tools/firmware.py` 的默认版本为 `0.1.0`。刷机页从 Cloud 的 `catalog.json` 获取设备列表和可用通道，从 justreadpan 获取网页固件版本。小纸 Pico 使用 `web_flash_manifest` 指定的分区清单，墨云芯使用 `web_flash_package` 指定的工厂 ZIP。小纸 Pico 在设备上通过 `/api/v1/ota/<model>/release` 查询 OTA 更新。
 
 ## 写作规则
 

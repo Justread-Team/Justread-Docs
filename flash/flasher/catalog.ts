@@ -1,4 +1,5 @@
 import { CLOUD_ORIGIN, DOWNLOADS_PATH } from './platform'
+import siteReleaseSources from '../release-sources.json'
 import { cloudDownloadUrl, fetchWithDiagnostics, httpResponseError, jsonWithDiagnostics } from './http'
 import type {
   AdapterConfig,
@@ -11,6 +12,7 @@ import type {
 } from './types'
 
 const CATALOG_PATH = `${DOWNLOADS_PATH}catalog.json`
+const releaseSources: Record<string, unknown> = siteReleaseSources
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const CHANNEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/
 
@@ -231,6 +233,10 @@ function validateModel(value: unknown): CatalogModel {
     if (value.adapter_config.release_source !== undefined) {
       adapterConfig.release_source = validateReleaseSource(value.adapter_config.release_source)
     }
+  }
+  // Keep web release routing independent of the shared device catalog.
+  if (value.platform === 'esp32' && Object.hasOwn(releaseSources, modelId)) {
+    adapterConfig = { ...adapterConfig, release_source: validateReleaseSource(releaseSources[modelId]) }
   }
   if (value.platform === 'sifli' && !adapterConfig?.release_source) {
     throw new Error(`${modelId} 缺少 adapter_config.release_source。`)

@@ -69,8 +69,12 @@ export function httpResponseError(label: string, url: string, response: Response
   )
 }
 
-export async function jsonWithDiagnostics(label: string, url: string, response: Response) {
+export async function jsonWithDiagnostics(
+  label: string, url: string, response: Response, expected?: { bytes: number; sha256: string },
+) {
+  const data = expected && await readVerifiedAsset(response, { ...expected, url, label }, label)
   try {
+    if (data) return JSON.parse(new TextDecoder().decode(data)) as unknown
     return await response.json() as unknown
   } catch (error) {
     throw new FlashDiagnosticError(
@@ -93,6 +97,10 @@ export function md5(data: Uint8Array) {
 export async function fetchVerifiedAsset(asset: FirmwareAsset, label: string) {
   const response = await fetchWithDiagnostics(label, asset.url, { cache: 'no-store' })
   if (!response.ok) throw httpResponseError(label, asset.url, response)
+  return readVerifiedAsset(response, asset, label)
+}
+
+async function readVerifiedAsset(response: Response, asset: FirmwareAsset, label: string) {
   let data: Uint8Array
   try {
     data = new Uint8Array(await response.arrayBuffer())

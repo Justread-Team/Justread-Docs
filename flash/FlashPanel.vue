@@ -114,9 +114,12 @@ const showResourceView = computed(() => flow.value === 'resources'
 const showProgressView = computed(() => flow.value === 'flashing'
   || flow.value === 'complete'
   || flow.value === 'error')
+const releaseReady = computed(() => !manifestLoading.value && !manifestError.value
+  && manifest.value?.model_id === selectedModelId.value
+  && manifest.value?.channel === selectedChannelId.value)
 const canFlash = computed(() => {
   const adapter = activeAdapter.value
-  if (!selectedModel.value || !manifest.value || !platformReady.value || !adapter) return false
+  if (!releaseReady.value || !manifest.value || !platformReady.value || !adapter) return false
   return adapter.capabilities.canFlash(manifest.value)
 })
 const downloadLinks = computed<DownloadLink[]>(() => {
@@ -247,14 +250,16 @@ async function loadManifest() {
   manifestLoading.value = true
   manifestError.value = ''
   manifestErrorDetails.value = ''
-  if (!model || !channelDecl) {
-    manifestLoading.value = false
-    return
-  }
   const adapter = activeAdapter.value
-  if (!adapter) {
-    manifestError.value = '暂不支持该设备的刷机平台。'
-    manifestErrorDetails.value = diagnosticDetails(new Error(`未注册的平台：${model.platform}`), '解析设备平台')
+  if (!model || !channelDecl || !adapter) {
+    manifest.value = null
+    manifestAdapter.value = null
+    if (model && !adapter) {
+      manifestError.value = '暂不支持该设备的刷机平台。'
+      manifestErrorDetails.value = diagnosticDetails(new Error(`未注册的平台：${model.platform}`), '解析设备平台')
+    } else if (model && !channelDecl) {
+      manifestError.value = '该设备暂时没有可用的网页刷机通道。'
+    }
     manifestLoading.value = false
     return
   }
@@ -265,7 +270,9 @@ async function loadManifest() {
     manifestAdapter.value = adapter
   } catch (error) {
     if (request !== manifestRequest) return
-    manifestError.value = '刷机信息没加载出来，可能是网络不稳定，请刷新页面再试一次。'
+    manifest.value = null
+    manifestAdapter.value = null
+    manifestError.value = '刷机信息加载失败，请重试或查看诊断详情。'
     manifestErrorDetails.value = diagnosticDetails(error, '加载设备发布信息')
   } finally {
     if (request === manifestRequest) manifestLoading.value = false
@@ -450,7 +457,7 @@ function returnToSelection() {
 }
 
 function openResourceImport() {
-  if (isBusy.value || connecting.value || !canImportResources.value) return
+  if (isBusy.value || connecting.value || !releaseReady.value || !canImportResources.value) return
   selectedDevice.value = null
   flow.value = 'resources'
   completionDialog.value = null
@@ -464,7 +471,7 @@ async function startResourceImport() {
   const release = manifest.value
   const channelDecl = selectedChannelDecl.value
   const adapter = activeAdapter.value
-  if (isBusy.value || !model || !channelDecl || !release || !adapter?.importResources
+  if (isBusy.value || !releaseReady.value || !model || !channelDecl || !release || !adapter?.importResources
       || !adapter.capabilities.resourceImport || !canImportResources.value) return
   isBusy.value = true
   flow.value = 'resource_importing'
@@ -520,6 +527,9 @@ function handleDownloadError(message: string) {
         </template>
         <template v-else-if="manifestError">
           <FlashNotice kind="error" :details="manifestErrorDetails">{{ manifestError }}</FlashNotice>
+          <div v-if="activeAdapter && selectedChannelDecl" class="flash-actions">
+            <VPButton text="重试" theme="alt" :disabled="manifestLoading" @click="loadManifest" />
+          </div>
         </template>
         <template v-else-if="errorMessage">
           <FlashNotice kind="error" :details="errorDetails">{{ errorMessage }}</FlashNotice>
@@ -731,7 +741,7 @@ function handleDownloadError(message: string) {
                 :text="resourceImportCapability.buttonLabel"
                 size="big"
                 theme="alt"
-                :disabled="isBusy || connecting || manifestLoading"
+                :disabled="isBusy || connecting || !releaseReady"
                 @click="openResourceImport"
               />
             </div>
@@ -739,6 +749,7 @@ function handleDownloadError(message: string) {
               <FlashTextLink
                 v-for="link in downloadLinks"
                 :key="link.id"
+                :disabled="!releaseReady"
                 :href="link.url"
                 :filename="link.filename"
                 :title="link.description ?? link.label"

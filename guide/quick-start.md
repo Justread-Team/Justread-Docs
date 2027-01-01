@@ -6,7 +6,7 @@
 
 打开[在线刷机](/flash/)页面，使用 HTTPS 下的桌面版 Chrome 或 Edge。
 
-- **小纸 Pico**：页面从 Cloud 型号清单（`https://cdn.xmoa.smn.icu/downloads/models.json`）读取型号与通道，并读取 `web_flash_manifest` 指向的网页刷机清单（`web-flash/<channel>/<version>/manifest.json`）。清单包含 Bootloader、分区表、OTA 启动数据、应用和 SPIFFS 五类镜像及其地址与 SHA-256；页面写入前校验镜像大小与 SHA-256，写入后逐分区回读校验。刷机不执行整片擦除，会写入清单中的 SPIFFS 镜像，但保留 NVS 和 SD 卡文件。USB 串口只能识别芯片，无法替用户确认产品型号，请先核对选择。
+- **小纸 Pico** 在网页上选择型号和通道，连接设备后确认刷机。页面自动从 justreadpan 获取分区清单，校验并写入 Bootloader、分区表、OTA 启动数据、应用和 SPIFFS，随后逐个分区回读校验。这个过程保留 NVS 和 SD 卡文件。USB 串口只能识别芯片，请先核对产品型号。
 - **墨云芯 · X7 Pro**：页面从 justreadpan OpenList 的 stable/canary `release.json` 读取 `web_flash_package`，使用 SiFli SFTool 网页组件完整重刷。请通过 CH343 USB 串口连接设备；页面会先擦除整片 NOR，再写入全部工厂分区并回读校验。此操作会清除设备内的用户数据、设置和蓝牙配对信息，操作前请备份 SD 卡中的必要文件。
 
 设备内 OTA 使用各自发布清单中的更新包：小纸 Pico 下载单独的 ESP32-S3 应用 `firmware.bin` 写入备用应用槽位；墨云芯 · X7 Pro 下载 `ota_format: sf32-dfu-zip` 的 `ota_package`，由设备 DFU 流程安装。两者都不能代替首次安装或分区表迁移所需的在线刷机。

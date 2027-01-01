@@ -48,7 +48,7 @@ function handleClick(event: MouseEvent) {
 <template>
   <a
     class="flash-text-link no-icon"
-    :href="href"
+    :href="disabled ? undefined : href"
     :download="downloadName || undefined"
     :title="title"
     target="_blank"

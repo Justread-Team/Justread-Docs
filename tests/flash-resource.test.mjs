@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { after, test } from 'node:test'
 import { createServer } from 'vitepress'
 
 const server = await createServer(process.cwd(), { middlewareMode: true })
 const { importDeviceResources } = await server.ssrLoadModule('/flash/flasher/resources.ts')
+const { loadDeviceCatalog } = await server.ssrLoadModule('/flash/flasher/catalog.ts')
+const { esp32Adapter } = await server.ssrLoadModule('/flash/flasher/esp32.ts')
 const { loadSifliRelease } = await server.ssrLoadModule('/flash/flasher/sifli.ts')
 after(async () => server.close())
 
@@ -63,6 +66,86 @@ test('LB57 does not retry missing files or use mismatched manifests', async (t) 
   assert.equal(calls, 1)
   await assert.rejects(loadSifliRelease(model, channel), /model_id/)
   assert.equal(calls, 3)
+})
+
+// The shared catalog may reference a different version than the web flasher.
+async function picoFixture(t, options = {}) {
+  const id = 'mindreset-read-pico-s3'
+  const origin = 'https://justreadpan.smn.icu'
+  const root = '/guest/' + id
+  const directory = root + '/stable/1.2.3'
+  const meta = { model_id: id, channel: 'stable', version: '1.2.3' }
+  const image = Buffer.from('demo')
+  const digest = data => createHash('sha256').update(data).digest('hex')
+  const files = ['bootloader', 'partition_table', 'ota_data', 'application', 'spiffs'].map((kind, index) => ({
+    kind, address: 4096 * index, path: directory + '/' + kind + '.bin', bytes: image.length, sha256: digest(image),
+  }))
+  options.editFiles?.(files)
+  const manifest = Buffer.from(JSON.stringify({
+    ...meta, files, chip: 'ESP32-S3', flash_size: '16MB', flash_freq: '80m', flash_mode: 'dio', erase_all: false,
+  }))
+  const picoRelease = {
+    ...meta, schema_version: 1,
+    firmware: files.find(file => file.kind === 'application'),
+    web_flash_manifest: { path: directory + '/manifest.json', bytes: manifest.length, sha256: digest(manifest) },
+    full_flash: { path: directory + '/full.bin', bytes: 16777216, sha256: '1'.repeat(64) },
+    system_font: { path: root + '/resources/' + digest(image) + '/system.ttf', bytes: image.length, sha256: digest(image) },
+  }
+  options.editRelease?.(picoRelease)
+  const fetched = []
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input)
+    if (url.href === 'https://cdn.xmoa.smn.icu/downloads/catalog.json') {
+      return Response.json({ schema_version: 2, updated_at: '2026-01-01T00:00:00Z', models: [{
+        id, display_name: 'Pico', platform: 'esp32',
+        channels: [{ id: 'stable', release_manifest: '/downloads/old.json',
+          web_flash_manifest: '/downloads/old/manifest.json', full_flash: '/downloads/old/full.bin' }],
+      }] })
+    }
+    assert.equal(url.origin, origin)
+    if (url.pathname === '/api/fs/get') {
+      const path = '/guest' + url.searchParams.get('path')
+      if (options.missingFont && path.endsWith('.ttf')) return new Response('', { status: 404 })
+      return Response.json({ code: 200, data: { raw_url: origin + '/p' + path + '?sign=test' } })
+    }
+    assert.equal(url.searchParams.get('sign'), 'test')
+    if (url.pathname === '/p' + root + '/stable/release.json') return Response.json(picoRelease)
+    if (url.pathname === '/p' + directory + '/manifest.json') return new Response(manifest)
+    fetched.push(url.pathname)
+    return new Response(image)
+  })
+  const [model] = (await loadDeviceCatalog()).models
+  const [channel] = model.channels
+  const release = await esp32Adapter.loadRelease(model, channel)
+  return { model, channel, release, fetched, files, origin, directory }
+}
+
+test('Pico resolves the release, full image, font and all five partitions on OpenList', async t => {
+  const { model, channel, release, fetched, files, origin, directory } = await picoFixture(t)
+  assert.equal(release.version, '1.2.3')
+  assert.equal(release.downloadLinks.find(link => link.id === 'full-flash').url, origin + '/p' + directory + '/full.bin?sign=test')
+  assert.equal(new URL(release.resources.systemFont.url).origin, origin)
+  assert.equal(release.downloadLinks.find(link => link.id === 'startup').url, release.resources.systemFont.url)
+  const stop = new Error('stop before hardware access')
+  await assert.rejects(esp32Adapter.flash({
+    model, channel, release, device: {}, confirm: async () => true,
+    reporter: { step(index) { if (index === 1) throw stop }, progress() {}, status() {} },
+  }), error => error === stop)
+  assert.deepEqual(fetched.sort(), files.map(file => '/p' + file.path).sort())
+})
+
+test('Pico rejects a corrupt manifest, missing partition or cross-version image', async t => {
+  await assert.rejects(picoFixture(t, { editRelease: r => { r.web_flash_manifest.sha256 = '0'.repeat(64) } }), /SHA-256/)
+  await assert.rejects(picoFixture(t, { editFiles: files => files.pop() }), /分区刷机清单/)
+  await assert.rejects(picoFixture(t, { editFiles: files => { files[0].path = '/downloads/old/bootloader.bin' } }), /分区刷机清单/)
+})
+
+test('Pico keeps flashing available if the optional font download fails', async t => {
+  const { release } = await picoFixture(t, { missingFont: true })
+  assert.ok(esp32Adapter.capabilities.canFlash(release))
+  assert.equal(release.resources.systemFont, undefined)
+  assert.equal(release.downloadLinks.length, 1)
+  assert.match(release.notices[0].text, /系统字体/)
 })
 
 const missing = 'JR_RESOURCE_STATUS: phase=2 first=1 required=1 valid=0 busy=0 font_active=0'

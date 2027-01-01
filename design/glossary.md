@@ -8,7 +8,7 @@
 | SFTool | SiFli 的刷机工具与网页刷机组件；文件名和 URL 中的小写形式仅作为字面路径使用 |
 | 在线刷机 / 刷机 | 通过网页或设备流程安装、恢复固件的统一说法；写入 Flash 的动作称“写入” |
 | 启动资源 / OOBE | 首次启动所需的系统字体等资源；小纸 Pico 支持 Wi-Fi 下载或网页 USB 导入，墨云芯 · X7 Pro 采用 Wi-Fi OOBE，页面另提供启动资源下载 |
-| 发布清单 | 小纸 Pico 的 Cloud `models.json` 及 `web-flash/<channel>/<version>/manifest.json`；墨云芯 · X7 Pro 的 justreadpan OpenList `release.json` |
+| 发布清单 | 在线刷机页从 justreadpan 读取各型号的 `release.json`。小纸 Pico 通过 `web_flash_manifest` 获取分区清单，墨云芯通过 `web_flash_package` 获取工厂 ZIP。 |
 | JustRead | 适配目标硬件的阅读器固件项目 |
 | 设计基线 | 目标规则集合；当前v0.2.1草案 |
 | 固件版本 | 可通过在线刷机或设备 OTA 安装的软件版本，与设计版本独立 |

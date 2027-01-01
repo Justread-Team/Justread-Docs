@@ -14,10 +14,8 @@ import {
   diagnosticUrl,
   errorDescription,
   fetchVerifiedAsset,
-  fetchWithDiagnostics,
-  httpResponseError,
-  jsonWithDiagnostics,
 } from './http'
+import { openListPath, readOpenListManifest, resolveOpenListUrl } from './openlist'
 import { importDeviceResources } from './resources'
 import type {
   CatalogChannel,
@@ -162,101 +160,6 @@ function releaseSourceFor(model: CatalogModel): OpenListReleaseSource {
   return source
 }
 
-function openListPath(source: OpenListReleaseSource, path: string) {
-  if (source.root === '/') return path
-  return `${source.root}${path}`
-}
-
-function sifliOpenListApiUrl(path: string, source: OpenListReleaseSource) {
-  if (!path.startsWith(`${source.root}/`) || path.includes('..') || path.includes('\\')
-      || path.includes('?') || path.includes('#')) {
-    throw new Error('发布文件路径无效。')
-  }
-  const url = new URL('/api/fs/get', source.origin)
-  url.searchParams.set('path', path.slice(source.root.length))
-  return url.toString()
-}
-
-// Retry only idempotent metadata reads. A gateway failure can occur both
-// while resolving an OpenList link and while fetching the signed manifest.
-async function readSifliMetadata(label: string, url: string, openList = false) {
-  const transient = [408, 429, 500, 502, 503, 504]
-  for (let attempt = 0; ; attempt++) {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 15000)
-    let response: Response | undefined
-    try {
-      response = await fetchWithDiagnostics(label, url, { cache: 'no-store', signal: controller.signal })
-      if (!response.ok) {
-        if (attempt >= 2 || !transient.includes(response.status)) {
-          throw httpResponseError(label, url, response, label)
-        }
-        await response.body?.cancel().catch(() => {})
-      } else {
-        const value = await jsonWithDiagnostics(label, url, response)
-        // OpenList can return a gateway error in an HTTP 200 envelope.
-        const code = openList && value && typeof value === 'object' ? (value as { code?: unknown }).code : null
-        if (attempt >= 2 || typeof code !== 'number' || !transient.includes(code)) return value
-      }
-    } catch (error) {
-      // Preserve permanent HTTP errors and malformed JSON for the caller.
-      if (attempt >= 2 || (response && !controller.signal.aborted)) throw error
-    } finally {
-      clearTimeout(timeout)
-    }
-    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
-  }
-}
-
-async function resolveSifliOpenListUrl(
-  path: string,
-  label: string,
-  source: OpenListReleaseSource,
-  expectedBytes?: number,
-) {
-  const apiUrl = sifliOpenListApiUrl(path, source)
-  const value = await readSifliMetadata(`发布源 ${label}下载链接解析`, apiUrl, true)
-  const record = value && typeof value === 'object' ? value as {
-    code?: unknown
-    message?: unknown
-    data?: unknown
-  } : null
-  if (!record || record.code !== 200) {
-    const code = record?.code ?? '未知'
-    const message = typeof record?.message === 'string' ? record.message : '未知错误'
-    throw new FlashDiagnosticError(
-      `发布源未找到${label}文件。`,
-      `请求路径：${diagnosticUrl(apiUrl)}\nOpenList 返回：${code} ${message}`,
-      '解析发布源文件信息',
-    )
-  }
-  const data = record.data && typeof record.data === 'object' ? record.data as {
-    raw_url?: unknown
-    size?: unknown
-  } : null
-  if (expectedBytes !== undefined && typeof data?.size === 'number' && data.size !== expectedBytes) {
-    throw new FlashDiagnosticError(
-      `${label}文件大小与发布清单不一致。`,
-      `请求路径：${diagnosticUrl(apiUrl)}\n清单大小：${expectedBytes} 字节\n服务器大小：${data.size} 字节`,
-      '解析发布源文件信息',
-    )
-  }
-  const rawUrl = data?.raw_url
-  if (typeof rawUrl !== 'string') throw new Error(`发布源没有返回${label}文件下载链接。`)
-  let url: URL
-  try {
-    url = new URL(rawUrl)
-  } catch {
-    throw new Error(`发布源返回了无效的${label}文件下载链接。`)
-  }
-  const publicRoot = source.root === '/' ? '/p/' : `/p${source.root}/`
-  if (url.origin !== source.origin || !url.pathname.startsWith(publicRoot) || !url.searchParams.has('sign')) {
-    throw new Error(`发布源返回的${label}文件下载链接不安全。`)
-  }
-  // OpenList serves /p/ responses with Access-Control-Allow-Origin: * when the browser sends Origin.
-  return url.toString()
-}
-
 function resourceFilename(path: string) {
   const name = path.split('/').filter(Boolean).at(-1)
   if (!name) return 'download'
@@ -273,7 +176,7 @@ async function resolveSifliResourceUrl(
   label: string,
 ) {
   if (path.startsWith('/downloads/')) return cloudDownloadUrl(path)
-  if (path.startsWith(`${source.root}/`)) return resolveSifliOpenListUrl(path, label, source)
+  if (path.startsWith(`${source.root}/`)) return resolveOpenListUrl(path, label, source)
   throw new FlashDiagnosticError(
     `${label}路径无效。`,
     `资源路径：${path}`,
@@ -299,8 +202,7 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
   const source = releaseSourceFor(model)
   const releasePath = openListPath(source, channel.release)
   const releaseLabel = `${model.display_name} 发布清单`
-  const releaseUrl = await resolveSifliOpenListUrl(releasePath, releaseLabel, source)
-  const value = await readSifliMetadata(releaseLabel, releaseUrl)
+  const value = await readOpenListManifest(releasePath, releaseLabel, source)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${releaseLabel}格式无效。`)
   const release = value as Record<string, unknown>
   if (release.schema_version !== 1) throw new Error(`${releaseLabel} schema_version 不受支持（需要 1）。`)
@@ -334,11 +236,11 @@ export async function loadSifliRelease(model: CatalogModel, channel: CatalogChan
   const startupPath = model.resources?.startup
   const systemFontPath = SIFLI_SYSTEM_FONT_PATH
   const [otaUrl, webUrl, driverUrl, startupUrl, systemFontUrl] = await Promise.all([
-    resolveSifliOpenListUrl(otaAsset.path, 'OTA 更新包', source, otaAsset.bytes),
-    resolveSifliOpenListUrl(webAsset.path, '完整工厂固件包', source, webAsset.bytes),
+    resolveOpenListUrl(otaAsset.path, 'OTA 更新包', source, otaAsset.bytes),
+    resolveOpenListUrl(webAsset.path, '完整工厂固件包', source, webAsset.bytes),
     driverPath ? resolveSifliResourceUrl(source, driverPath, 'CH343 / CH34x Windows 驱动') : Promise.resolve(null),
     startupPath ? resolveSifliResourceUrl(source, startupPath, '启动资源') : Promise.resolve(null),
-    resolveSifliOpenListUrl(systemFontPath, '系统字体', source, SIFLI_SYSTEM_FONT_BYTES),
+    resolveOpenListUrl(systemFontPath, '系统字体', source, SIFLI_SYSTEM_FONT_BYTES),
   ])
 
   const otaFilename = `${model.id}-${release.version}-ota.zip`

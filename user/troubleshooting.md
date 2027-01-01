@@ -32,7 +32,7 @@
 
 若设备无法正常启动，设备内 OTA 不能修复 Bootloader、分区表或整片损坏，需要使用在线刷机页恢复，并确认选择的设备型号与实机一致：
 
-- **小纸 Pico**：在线刷机页从 Cloud `models.json` 的 `web_flash_manifest` 读取网页刷机清单，重新写入 Bootloader（`0x0`）、分区表（`0x8000`）、OTA 启动数据（`0x19000`）、应用（`0x20000`）和 SPIFFS（`0x7f0000`）五类镜像。刷机不执行整片擦除，保留 NVS；清单中的 SPIFFS 镜像会被写入，SD 卡文件不受影响。
+- **小纸 Pico** 的网页刷机清单和镜像来自 justreadpan。加载失败时请展开“查看诊断详情”，确认出错的文件，点击“重试”。在线刷机会重新写入 Bootloader、分区表、OTA 启动数据、应用和 SPIFFS，保留 NVS 和 SD 卡文件。
 - **墨云芯 · X7 Pro**：使用在线刷机页从 justreadpan OpenList 读取 `web_flash_package` 完整重刷。该操作会擦除整片 NOR，并清除设备内的用户数据、设置和蓝牙配对信息；操作前备份 SD 卡中的必要文件。
 
 ## 文件传输或 USB 导入失败
